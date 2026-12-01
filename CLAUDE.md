@@ -249,6 +249,23 @@ stale-rules check — the four things in `harvest_attachments` that are each the
 because each was once got wrong. Merging early also means the ordering pass,
 `write_index` and `stale_state_entries` need no local special case.
 
+**A `store-` state entry is only judgeable on the machine holding the store,
+and 0.53.0 shipped without that.** `store_attachments` synthesizes a row only
+where the files are, so on every other machine the entries are absent from the
+run's listing and `stale_state_entries` called all of them stale — a laptop
+refresh reporting every locally held paper as one "Zotero no longer lists",
+`--prune-state` there deleting them, and `.mirror/` syncing the result back to
+the machine that was right. It takes `store_present` now and **abstains** when
+there is no store, saying what it abstained from rather than staying quiet. A
+present-but-empty store still prunes: that is the real "the files left" case.
+
+Same shape as the `get_pdf.py` cache fallback — *a decision about where data
+lives, armed by whether a directory exists on the machine that happens to be
+running* — and `library` caught both. The test was the other half of it: it
+passed an empty `files_by_doc` to mean "the file left the store", which is also
+exactly what a laptop produces with the store intact, so it passed under both
+readings and discriminated neither.
+
 **The id is `store-<record id>`, inside the `zotero:` namespace.** Two traps
 avoided, both named by `library`. A `local:` namespace would have read as a
 second backend when it is the same Zotero record with its bytes elsewhere — and,

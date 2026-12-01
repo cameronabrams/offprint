@@ -684,10 +684,33 @@ def main():
                                         {"files": {qualified: {"status": "ok"}}}, "zotero")
     check(listed_now == [],
           "while the file is in the store its state entry is NOT stale")
-    listed_gone = zs.stale_state_entries({}, {"files": {qualified: {"status": "ok"}}}, "zotero")
+    # **An empty files_by_doc has two causes and they must not be tested as
+    # one.** It is what a machine holding the store produces when the file has
+    # genuinely been deleted, AND what every other machine produces with the
+    # store perfectly intact elsewhere. This test asserted only the first for
+    # the length of 0.53.0, so it passed in both readings and discriminated
+    # neither, while `--prune-state` on a laptop would have deleted every
+    # locally held paper's state entry and synced the result back. `library`
+    # caught it. The two cases are now separated by the fact that actually
+    # distinguishes them: whether THIS machine could have spoken at all.
+    gone = {"files": {qualified: {"status": "ok"}}}
+    listed_gone = zs.stale_state_entries({}, gone, "zotero", store_present=True)
     check(listed_gone == [qualified],
-          "and the day the file leaves the store the entry becomes prunable -- "
-          "no new sweep needed, which is the open end a local: namespace would have left")
+          "on the machine holding the store, a file that has left it becomes prunable "
+          "-- no new sweep needed, which is the open end a local: namespace would have left")
+    listed_elsewhere = zs.stale_state_entries({}, gone, "zotero", store_present=False)
+    check(listed_elsewhere == [],
+          "but a machine with NO store abstains rather than calling them stale: "
+          "the file has not left anything, this is just not the machine holding it")
+    check(zs.unjudged_store_entries(gone, "zotero") == [qualified],
+          "and says what it abstained from, so silence is not read as a passed check")
+    # The abstention is narrow: a genuine Zotero orphan is still reported from
+    # anywhere, because the account answers for those on every machine equally.
+    mixed = {"files": {qualified: {"status": "ok"},
+                       mm.qualify("x9", backend="zotero"): {"status": "ok"}}}
+    check(zs.stale_state_entries({}, mixed, "zotero", store_present=False)
+          == [mm.qualify("x9", backend="zotero")],
+          "an ordinary attachment Zotero no longer lists is still caught off that machine")
 
     # --- end to end: the one extraction pipeline, with all its guards --------
     s_out = tmp / "storeharvest"

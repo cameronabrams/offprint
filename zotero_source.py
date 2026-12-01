@@ -940,8 +940,34 @@ class Phases:
                 + f"\n    {total:7.1f}s  total")
 
 
-def stale_state_entries(files_by_doc: dict, state: dict, backend: str) -> list:
+def stale_state_entries(files_by_doc: dict, state: dict, backend: str,
+                        store_present: bool = True) -> list:
     """State entries for attachments the library no longer lists.
+
+    **`store_present` is about WHICH MACHINE is asking, and leaving it out was
+    a bug for the length of 0.53.0.** A `store-` entry names an attachment this
+    fleet holds on one machine's disk, and `store_attachments` synthesizes a row
+    for it only where that disk is. So on every machine except the one holding
+    the store, no row is synthesized, the entry is absent from `listed`, and
+    every locally held paper in the library gets reported as one Zotero no
+    longer lists -- with `--prune-state` there deleting them, and `.mirror/`
+    syncing the result back to the machine that was right.
+
+    The design comment this implemented said "the day its file leaves the store
+    the row stops being synthesized, the entry becomes stale". True on the
+    machine with the store; false everywhere else, where the file has not left
+    anything -- this is simply not the machine holding it. Both readings fit the
+    evidence, which is the defect the rest of this docstring is about, arriving
+    by a second door one version after it was written. `library` caught it.
+
+    So a machine with no store **abstains**: it has no opinion about `store-`
+    entries rather than a wrong one. A machine whose store is present but empty
+    does prune them, because that is the real "the files left" case.
+
+    The gap that leaves is a store on a volume that fails to mount, where the
+    mountpoint exists and is empty. Nothing here can tell that from an emptied
+    store, and the default store is on the home filesystem rather than a mount.
+    If that ever stops being true, this is the function that needs to know.
 
     `library` found four on 2026-10-05 — all `status: failed` with a 404 from
     the file endpoint, all four confirmed permanently deleted from Zotero
@@ -958,8 +984,27 @@ def stale_state_entries(files_by_doc: dict, state: dict, backend: str) -> list:
     """
     listed = {qualify(f.get("id", ""), backend)
               for flist in files_by_doc.values() for f in flist}
+    stale = []
+    for k in (state.get("files") or {}):
+        raw = local_id(k, backend)
+        if not raw or k in listed:
+            continue
+        if str(raw).startswith("store-") and not store_present:
+            continue        # not this machine's to judge
+        stale.append(k)
+    return stale
+
+
+def unjudged_store_entries(state: dict, backend: str) -> list:
+    """`store-` entries this run deliberately said nothing about.
+
+    Printed rather than passed over in silence. A run that abstains from a check
+    has to say so, or the absence of a warning reads as the check having been
+    made and passed -- which is the shape of nearly every silent success this
+    repo has written down.
+    """
     return [k for k in (state.get("files") or {})
-            if local_id(k, backend) and k not in listed]
+            if str(local_id(k, backend) or "").startswith("store-")]
 
 
 # Fields that are Zotero's bookkeeping rather than the record's content, or
@@ -1265,10 +1310,12 @@ def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
     #   attachment takes a stem by the same rule every other one does;
     # - `stale_state_entries`, which computes its stale set from THIS run's
     #   listing. A synthesized row is listed, so `--prune-state` leaves it
-    #   alone -- and the day its file leaves the store the row stops being
-    #   synthesized, the entry becomes stale, and the existing prune reaches
-    #   it. `library` asked how these would ever be cleanable; that is how,
-    #   and it needed no new sweep;
+    #   alone -- and on the machine holding the store, the day its file leaves
+    #   the row stops being synthesized, the entry goes stale, and the existing
+    #   prune reaches it with no new sweep. **The qualifier is the whole
+    #   sentence**: off that machine no row is ever synthesized, so the same
+    #   mechanism would have called every locally held paper stale. 0.53.0
+    #   shipped without it and `stale_state_entries` now takes `store_present`;
     # - `write_index`, whose `text` column reads "there is a file but no text
     #   came out of it" rather than "there is no file", which for a paper
     #   sitting on this disk is the true one.
@@ -1367,7 +1414,20 @@ def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
         print("  mirror-status.md records the failure.")
         raise
 
-    stale = stale_state_entries(files, state, BACKEND)
+    # `store.is_dir()`, not "did we synthesize any rows". The question is
+    # whether this machine COULD speak for locally held attachments, and a
+    # machine whose store is present but empty is exactly the case that should
+    # still prune.
+    store_present = store.is_dir()
+    stale = stale_state_entries(files, state, BACKEND, store_present=store_present)
+    if not store_present:
+        unjudged = unjudged_store_entries(state, BACKEND)
+        if unjudged:
+            print(f"  state.json: {len(unjudged)} entr(ies) for attachments held "
+                  f"in a local PDF store, NOT judged on this machine -- there is "
+                  f"no store at {store}. They are not stale here and "
+                  f"--prune-state leaves them alone; the machine holding the "
+                  f"store is the one that can say.")
     if stale:
         dead_failed = [k for k in stale
                        if (state["files"][k] or {}).get("status") == "failed"]

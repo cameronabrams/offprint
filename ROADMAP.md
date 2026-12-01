@@ -4214,6 +4214,49 @@ reclaim quota is a separate decision with a separate announcement — the
 machinery for it (`mode == "keep"` plus `--backfill`) already exists and was
 built for exactly that.
 
+### The store row is machine-local; the staleness test was not — 0.53.1
+
+Shipped the same day as 0.53.0, from `library`'s read of the tree rather than of
+the announcement.
+
+0.53.0 closed an open end by keeping locally held attachment ids inside the
+`zotero:` namespace, so that `--prune-state` could reach an entry whose store
+file had been deleted. **That reasoning was sound on the machine holding the
+store and inverted everywhere else.** `store_attachments` synthesizes a row only
+where the files are; off that machine it synthesizes none, the entries are
+absent from the run's listing, and `stale_state_entries` reported every locally
+held paper as an attachment "Zotero no longer lists". `--prune-state` on a
+laptop would have deleted them, and `.mirror/` is in the Syncthing tree, so the
+pruned file goes back to the machine that was right.
+
+The harm is the report rather than the data: the prune touches `state.json`
+only and panacea would re-extract what it dropped. But a confident count of
+records the account has supposedly lost is the sentence an operator acts on,
+and at ten thousand locally held papers it is not a small number.
+
+**The distinguishing fact is whether this machine COULD have spoken, not
+whether it did.** `stale_state_entries` takes `store_present` and abstains for
+`store-` keys when there is no store, printing what it abstained from — a run
+that skips a check has to say so, or the absence of a warning reads as the check
+having passed. A present-but-empty store still prunes, since that is the real
+"the files left" case. The gap that remains is a store on a volume that fails to
+mount; the default store is on the home filesystem, and the function says what
+would need to change.
+
+**The test was the other half of the defect.** It passed an empty `files_by_doc`
+to mean "the file left the store" — which is also precisely what a laptop
+produces with the store untouched. One input, two causes, and the assertion held
+under both, so it passed in the broken reading and discriminated nothing. It now
+tests the two separately, and asserts that an ordinary Zotero orphan is still
+caught from anywhere, since the account answers for those on every machine
+equally.
+
+Third time this shape has been written down here, and the second found by
+`library`: **a decision about where data lives, armed by whether a directory
+exists on the machine that happens to be running.** The others were
+`get_pdf.py`'s cache fallback asking `not new.is_dir()` in 0.52.0, and the
+`~/Sync/mendeley` path fallback before it.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers
