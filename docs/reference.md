@@ -140,10 +140,23 @@ prints the candidates.
 --allow-last-copy      permit deleting a record with no surviving sibling
 ```
 
-**The one operation here with no undo.** A dry run names what *survives* as well
-as what goes, because the dangerous deletion is the sibling you did not list. It
-backs up every item and its children to `.mirror/deleted-<timestamp>.json` before
-sending anything, and it touches neither `citekeys.json` nor `pdf/` nor `text/`.
+**The one operation here Zotero cannot reverse.** A dry run names what
+*survives* as well as what goes, because the dangerous deletion is the sibling
+you did not list. It backs up every item and its children to
+`.mirror/deleted-<timestamp>.json` before sending anything, and it touches
+neither `citekeys.json` nor `pdf/` nor `text/`.
+
+**What that backup is, and what it is not.** It holds the record's metadata and
+its children's, so a deleted record can be re-created by hand. It does not hold
+attachment **bytes**: if the PDF is not in `<out>/pdf/`, this machine's store or
+a cache, deleting the record is the last copy going.
+
+**What happens to the citation key.** It stays **reserved** — `citekeys.json` is
+append-only and nothing removes an entry, so the key can never be given to a
+different paper. That is not the same as the key still working. `library.bib` is
+rebuilt from the live library, so the entry disappears on the next refresh and
+any `\cite{}` of it stops resolving there. The extract in `text/` stays, since a
+refresh deletes nothing. So: reserved forever, citable no longer, still readable.
 
 A byte-less attachment is found by asking the **file endpoint**, never by
 `md5: None` — that field says the item records no file, which is a different

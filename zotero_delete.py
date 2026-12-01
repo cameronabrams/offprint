@@ -6,7 +6,14 @@
 """
 zotero_delete.py -- remove a record or a byte-less attachment from Zotero.
 
-**The one operation in this repo with no undo**, so it is the most guarded. The
+**The one operation in this repo Zotero cannot reverse**, so it is the most
+guarded. Not quite "no undo", which this file said until 2026-12-01: the
+record's metadata and its children's are written to
+`.mirror/deleted-<timestamp>.json` before anything is sent, so a record can be
+re-created by hand. Attachment **bytes** are not in that file, and the citation
+key stays reserved in `citekeys.json` while leaving `library.bib` on the next
+refresh -- reserved is not resolving. `docs/reference.md` has the three
+consequences in full. The
 shape comes from 16 deletions the library session performed by hand on
 2026-10-02 -- 11 duplicate records and 5 attachment stubs -- and from its own
 account of what it had to remember rather than be given.

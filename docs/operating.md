@@ -92,9 +92,11 @@ Eight scripts break that on purpose, five of them live:
 **Two deserve the most care, for opposite reasons.** `zotero_edit.py` is the
 only one that can *destroy correct metadata* rather than merely add wrong
 metadata — see [Correcting a reference](corrections.md). `zotero_delete.py` is
-the only one with **no undo at all**: it names what *survives* as well as what
+the only one **Zotero cannot reverse**: it names what *survives* as well as what
 goes, refuses to delete a record with no surviving sibling unless told to, and
-backs up every item and its children before sending anything.
+backs up every item and its children before sending anything. That backup is
+metadata, not files — the record can be re-created by hand, an attachment's
+bytes cannot.
 
 `zotero_inbox.py` and `zotero_push.py` are the only scripts that **create**
 anything. Until 0.29.0 each created exactly one kind of thing and the inbox

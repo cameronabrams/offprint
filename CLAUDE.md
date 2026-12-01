@@ -448,15 +448,39 @@ script is already holding.** That looks like a wasted request and is not:
 its own date handling is a second chance at filing an Advance Access paper
 under its online year, which is how CHARMM36m was cited as 2016.
 
-**`zotero_delete.py` is the only operation here with no undo**, so it is the
-most guarded. A dry run names what **survives** as well as what goes, because
-the dangerous deletion is the sibling nobody listed; a deletion that would leave
-no record sharing that title is refused unless `--allow-last-copy` is passed.
-Siblings match by title rather than by key shape, since `assign_citekeys`
-suffixes only when it must. The backup is automatic and goes to the mirror
-rather than a cache. It touches neither `citekeys.json` nor `pdf/` nor `text/`,
+**`zotero_delete.py` is the only operation here Zotero cannot reverse**, so it
+is the most guarded. A dry run names what **survives** as well as what goes,
+because the dangerous deletion is the sibling nobody listed; a deletion that
+would leave no record sharing that title is refused unless `--allow-last-copy`
+is passed. Siblings match by title rather than by key shape, since
+`assign_citekeys` suffixes only when it must. The backup is automatic and goes
+to the mirror rather than a cache. It touches neither `citekeys.json` nor
+`pdf/` nor `text/`,
 and `--stubs` identifies a byte-less attachment by asking the **file endpoint**
 — never by `md5: None`, which this repo already read wrong once.
+
+**"No undo" is the wrong summary and was written here five times.** Three
+things are true at once and they were being collapsed into one, which is how
+this session managed to tell Cameron the opposite of what it had written in a
+drop an hour earlier. `library` caught both halves.
+
+- **The metadata survives.** `{"item", "children"}` goes to
+  `.mirror/deleted-<stamp>.json` before anything is sent, so a record can be
+  re-created by hand. What is *not* in that file is attachment **bytes** — so
+  if the PDF is not in `<out>/pdf/`, the local store or a cache, deleting the
+  record is the last copy going.
+- **The citation key stays RESERVED, permanently.** `citekeys.json` is
+  append-only and nothing here removes an entry, so the key can never be handed
+  to a different paper.
+- **Reserved is not resolving, and that is the distinction that was muddled.**
+  `write_bibtex` iterates the *live* document listing, so the entry leaves
+  `library.bib` on the next refresh and a `\cite{}` of it stops resolving
+  there. The extract in `text/` stays, because a refresh deletes nothing. The
+  reservation protects against a wrong paper answering to the key; it does
+  nothing to keep the key alive. The same pair already appears above for
+  hand-pruning `citekeys.json` — "the key reserved and the surviving line
+  pointing at nothing in `library.bib`" — which is the correct form of the
+  sentence, written months before this got it backwards.
 
 `zotero_migrate.Zotero` is read-only and its docstring says so. The write client
 lives in `zotero_attach.py` for exactly that reason: adding a write method there
