@@ -601,6 +601,155 @@ def main():
     check("read by OCR: 1" in h_rep and "## Read by OCR" in h_rep,
           "report still counts and lists OCR'd papers after a refresh that read nothing")
 
+    print("\nPDFs this machine keeps and Zotero does not")
+    import get_pdf as _gp
+    import zotero_source as zs
+    store = tmp / "store"
+    store.mkdir(parents=True)
+    os.environ["OFFPRINT_PDF_STORE"] = str(store)
+    check(mm.pdf_store() == store, "OFFPRINT_PDF_STORE names the store")
+    check(mm.pending_store() == store / ".pending",
+          "and the pending area is inside it, so a promotion is a rename")
+    # The whole point of the directory. A cache is the one place these must not
+    # be, because a cache is defined by being safe to delete and these files are
+    # somebody's only copy of a paywalled paper.
+    del os.environ["OFFPRINT_PDF_STORE"]
+    default = mm.pdf_store()
+    check(".cache" not in default.parts,
+          f"the default store is NOT under a cache directory ({default})")
+    check("offprint" in default.parts, "and it is named for the tool")
+    os.environ["OFFPRINT_PDF_STORE"] = str(store)
+
+    check(mm.store_pending_name("zotero:ABCD1234") == "zotero_ABCD1234.pdf",
+          "a pending file keeps its namespace, with a filename-safe separator")
+
+    # --- promotion: the refresh names what the digest could not --------------
+    pend = mm.pending_store()
+    pend.mkdir(parents=True)
+    (pend / "zotero_d1.pdf").write_bytes(pdf_bytes)
+    (pend / "zotero_zz9.pdf").write_bytes(pdf_bytes)
+    km = {mm.qualify("d1", backend="zotero"): "Muller2020Yield"}
+    promoted, probs = mm.promote_pending(store, km)
+    check(promoted == ["Muller2020Yield"], "a pending digest takes the key just minted")
+    check((store / "Muller2020Yield.pdf").exists(), "and lands at its final name")
+    check(not (store / "zotero_d1.pdf").exists(), "and does not stay pending")
+    # The empty-listing reasoning, applied to a rename: "the account did not
+    # mention this record" is a sentence a broken run says too, and the file is
+    # somebody's only copy.
+    check((pend / "zotero_zz9.pdf").exists(),
+          "a pending file whose record this run did not list is LEFT, not guessed at")
+    check(any("zz9" in x for x in probs), "and is reported rather than passed over")
+
+    # A dry run promises nothing is written, and a rename of somebody's only
+    # copy of a paper is a write however reversible it looks.
+    (pend / "zotero_d1.pdf").write_bytes(pdf_bytes)
+    (store / "Muller2020Yield.pdf").unlink()
+    dry_promoted, _ = mm.promote_pending(store, km, dry_run=True)
+    check(dry_promoted == ["Muller2020Yield"], "a dry run says what it would name")
+    check((pend / "zotero_d1.pdf").exists() and not (store / "Muller2020Yield.pdf").exists(),
+          "and renames nothing, because a dry refresh writes nothing")
+    mm.promote_pending(store, km)
+    check((store / "Muller2020Yield.pdf").exists(), "the live run then does it")
+
+    (pend / "zotero_d1.pdf").write_bytes(b"%PDF-different")
+    promoted2, probs2 = mm.promote_pending(store, km)
+    check(promoted2 == [], "a second file claiming a taken stem is not promoted")
+    check((store / "Muller2020Yield.pdf").read_bytes() == pdf_bytes,
+          "and the paper already in the store is NOT overwritten")
+    check(any("already in the store" in x for x in probs2), "the collision is reported")
+    (pend / "zotero_d1.pdf").unlink()
+
+    # --- synthesis: only where Zotero has nothing ----------------------------
+    rows, paths = mm.store_attachments(
+        [DOCS[0]], {}, km, "zotero", store)
+    check(list(rows) == ["d1"], "a record with no Zotero attachment gets a synthetic row")
+    check(rows["d1"][0]["id"] == "store-d1",
+          "whose id says it is held here, and does not collide with local_id()")
+    check(rows["d1"][0]["filehash"] == mm.file_md5(store / "Muller2020Yield.pdf"),
+          "and is hashed from the bytes, so a replaced file re-extracts")
+    check(paths["store-d1"] == store / "Muller2020Yield.pdf", "the fetch path is recorded")
+
+    rows2, _ = mm.store_attachments(
+        [DOCS[0]], {"d1": [{"id": "x1"}]}, km, "zotero", store)
+    check(rows2 == {},
+          "a record Zotero HAS an attachment for is left to Zotero: the account's "
+          "copy is the one every machine can reach")
+
+    # --- the state key stays inside the zotero namespace, so a prune can reach it
+    qualified = mm.qualify("store-d1", backend="zotero")
+    check(qualified == "zotero:store-d1", "the state key is namespaced like any other")
+    check(mm.local_id(qualified, "zotero") == "store-d1",
+          "and local_id resolves it, which is what keeps --prune-state able to see it")
+    listed_now = zs.stale_state_entries({"d1": rows["d1"]},
+                                        {"files": {qualified: {"status": "ok"}}}, "zotero")
+    check(listed_now == [],
+          "while the file is in the store its state entry is NOT stale")
+    listed_gone = zs.stale_state_entries({}, {"files": {qualified: {"status": "ok"}}}, "zotero")
+    check(listed_gone == [qualified],
+          "and the day the file leaves the store the entry becomes prunable -- "
+          "no new sweep needed, which is the open end a local: namespace would have left")
+
+    # --- end to end: the one extraction pipeline, with all its guards --------
+    s_out = tmp / "storeharvest"
+    s_out.mkdir(parents=True)
+
+    class NeverTheNetwork:
+        def get(self, *a, **kw):
+            raise AssertionError("went to the network for a locally held PDF")
+
+    st2 = {}
+    fetched2, _, failed2, _ = mm.harvest_attachments(
+        mm.store_fetch(fetch_via(NeverTheNetwork()), paths),
+        {"d1": rows["d1"]}, km, {"d1": DOCS[0]}, s_out, st2, "text", backend="zotero")
+    check(fetched2 == 1 and failed2 == 0,
+          f"a locally held PDF is extracted without an account ({fetched2=}, {failed2=})")
+    body = (s_out / "text" / "Muller2020Yield.md").read_text(encoding="utf-8")
+    check("pdf: local" in body, "and its extract records where the bytes are")
+    check("not in Zotero" in body, "and says so in words, not only in a field")
+    check(mm.host_name() in body, "naming the machine, which is what the reader needs next")
+    check((store / "Muller2020Yield.pdf").exists(),
+          "the store file survives extraction: a refresh deletes nothing here either")
+
+    # --- the footer is an INSTRUCTION, and must be executable where it lands --
+    plain = mm.text_document(DOCS[0], "K", "b\n", 2, 900)
+    check("pdf: zotero" in plain, "an ordinary extract says the PDF is in Zotero")
+    check("check the PDF itself before quoting either." in plain,
+          "and carries the standing sentence unchanged")
+    loc = mm.text_document(DOCS[0], "K", "b\n", 2, 900, pdf="local")
+    check("check the PDF itself before quoting either, on" in loc,
+          "a local extract's standing sentence says WHERE it can be done")
+    ocr_zot = mm.text_document(DOCS[0], "K", "b\n", 2, 900, ocr=True)
+    check(ocr_zot.count("> **") == 1, "an OCR'd Zotero extract carries one banner")
+    ocr_loc = mm.text_document(DOCS[0], "K", "b\n", 2, 900, ocr=True, pdf="local")
+    # Two banners would put "verify against the rendered page" directly above
+    # "you cannot verify this here", and a reader resolves that by trusting
+    # whichever they read first.
+    check(ocr_loc.count("> **") == 1,
+          "an OCR'd LOCAL extract carries one banner, not two contradicting ones")
+    check("Do not quote from this file" in ocr_loc,
+          "and it says the thing that is actually true: this cannot be verified here")
+    check("Verify any quotation" not in ocr_loc,
+          "so it does not also ask for a check that is impossible on this machine")
+
+    # --- get_pdf reads the field, and an absent one means zotero -------------
+    gp_out = tmp / "gpfield"
+    (gp_out / "text").mkdir(parents=True)
+    (gp_out / "text" / "A.md").write_text(loc, encoding="utf-8")
+    (gp_out / "text" / "B.md").write_text(plain, encoding="utf-8")
+    (gp_out / "text" / "C.md").write_text(
+        "---\ncitekey: C\npages: 2\n---\n\nbody\n", encoding="utf-8")
+    check(_gp.extract_says_local(gp_out, "A"), "get_pdf reads pdf: local")
+    check(not _gp.extract_says_local(gp_out, "B"), "and pdf: zotero")
+    check(not _gp.extract_says_local(gp_out, "C"),
+          "and an extract with no pdf: field reads as zotero, which is what all "
+          "2,857 written before the field existed are")
+    (gp_out / "text" / "D.md").write_text(
+        "---\ncitekey: D\n---\n\nthe body discusses pdf: local storage\n",
+        encoding="utf-8")
+    check(not _gp.extract_says_local(gp_out, "D"),
+          "a paper whose BODY mentions the field does not get to answer for itself")
+    del os.environ["OFFPRINT_PDF_STORE"]
+
     print("\nscheduled-run bookkeeping")
     import datetime as _dt
     md = tmp / "sched" / ".mirror"
@@ -3120,6 +3269,16 @@ def main():
     # The record itself: written where the mirror's other bookkeeping lives, so
     # it travels with the library rather than with the machine.
     pf = zi.write_inbox_plan(zdir, manifest, False)
+    # The flags that change what an approval MEANS are recorded with it. --local
+    # decides whether the bytes reach Zotero at all, so a plan approved under one
+    # setting must not be executed under the other.
+    saved_plan = json.loads(pf.read_text(encoding="utf-8"))
+    check(saved_plan.get("local") is False,
+          "a dry run records whether it was a --local run")
+    pf_local = zi.write_inbox_plan(zdir, manifest, False, True)
+    check(json.loads(pf_local.read_text(encoding="utf-8")).get("local") is True,
+          "and records it the other way round too")
+    zi.write_inbox_plan(zdir, manifest, False)
     check(pf == mm.mirror_state_dir(zdir) / "inbox-plan.json" and pf.exists(),
           f"the dry run's record lands in .mirror/ ({pf})")
     saved_plan = mm.load_json(pf, {})

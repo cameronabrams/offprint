@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.52.0"
+__version__ = "0.53.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -47,6 +47,7 @@ Bump it in the same commit as the behavior it describes; nothing generates it.
 """
 
 
+import hashlib
 import json
 from collections import Counter
 import os
@@ -112,6 +113,72 @@ def progress(msg: str) -> None:
 # credential storage
 # --------------------------------------------------------------------------
 
+
+
+def pdf_store() -> Path:
+    """Where this machine keeps the PDFs it is not sending to Zotero.
+
+    **This is an archive, not a cache, and the distinction is the whole point.**
+    Zotero's storage will not hold ten thousand papers, so from 2026-12-01 a
+    digested paper gets a Zotero *record* -- which is what says "I found this at
+    least once" -- while its bytes stay here until somebody decides that paper
+    is worth promoting. For those papers this directory holds the only copy.
+
+    So it is deliberately **not** under `~/.cache`. A cache is defined by being
+    safe to delete: anything from a disk-space sweep to `rm -rf ~/.cache` is
+    entitled to empty one, and every tool that writes there has promised it can
+    regenerate what it wrote. Nothing can regenerate a paywalled PDF. This repo
+    already runs the small version of that mistake -- `~/.cache/mendeley-mirror/pdf`
+    holds 536 MB across 251 files that cannot be fetched again -- and
+    `get_pdf.py`'s fallback exists to end it, not to be scaled up by a factor of
+    forty. `XDG_DATA_HOME` is the durable category and this is what it is for.
+
+    `OFFPRINT_PDF_STORE` overrides it, for a machine that wants the store on
+    another volume. The override is read rather than remembered: a path recorded
+    in a config file here would be a second authority for where somebody's only
+    copies live, and the environment is already where this machine's other
+    per-machine facts are.
+
+    Not in the synced folder, by design -- that is what keeps the laptops from
+    carrying ten thousand PDFs, and it is also why an extract written from a
+    file here says so in its front matter. The bytes are on one machine and the
+    extract travels to all of them.
+    """
+    override = os.environ.get("OFFPRINT_PDF_STORE")
+    if override:
+        return Path(override).expanduser()
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "offprint" / "pdf"
+
+
+def pending_store() -> Path:
+    """Where a digested PDF waits for its citation key.
+
+    A record created a minute ago has no key: `assign_citekeys` mints it during
+    the next refresh and is the only thing allowed to. So a freshly digested
+    file cannot be named `<citekey>.pdf` yet, and it parks here under its
+    namespaced record id until the refresh that names it.
+
+    Hidden, and inside the store rather than beside it, so that a rename out of
+    it never crosses a filesystem boundary -- a copy-and-delete of somebody's
+    only copy of a paper is not a step worth having in this path.
+    """
+    return pdf_store() / ".pending"
+
+
+def store_pending_name(record_id: str) -> str:
+    """A pending file's name, from a namespaced record id.
+
+    The colon in `zotero:ABCD1234` is not a filename character on Windows and
+    is awkward everywhere, so it is written as an underscore. The prefix is kept
+    rather than dropped: the id namespacing exists because a second backend
+    arrived once already, and a bare id in a filename is the same guess
+    `qualify()` refuses to make.
+    """
+    return record_id.replace(":", "_") + ".pdf"
 
 
 def mirror_state_dir(out: Path) -> Path:
@@ -1191,7 +1258,7 @@ def clean_page_text(text: str) -> str:
 
 
 def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
-                  ocr: bool = False, attachment: str = "") -> str:
+                  ocr: bool = False, attachment: str = "", pdf: str = "zotero") -> str:
     ids = doc.get("identifiers") or {}
     authors = "; ".join(
         f"{(p.get('last_name') or '').strip()}, {(p.get('first_name') or '').strip()}".strip(", ")
@@ -1217,13 +1284,25 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
         # on 2026-10-03 two of them sat under the wrong one with nothing in the
         # file to show it.
         f"attachment: {attachment or ''}",
+        # WHERE THE BYTES ARE, which from 2026-12-01 is a real question rather
+        # than always the same answer. `zotero` means any machine can fetch the
+        # PDF; `local` means it is on the one machine that digested it and
+        # nowhere else, because Zotero's storage will not hold ten thousand
+        # papers. An extract written before this field existed has no line here
+        # and reads as `zotero`, which is what it was.
+        f"pdf: {pdf}",
         f"record_id: {doc.get('id', '')}",
         "---",
         "",
         f"# {doc.get('title') or key}",
         "",
     ]
-    if ocr:
+    # The local variant below SUPERSEDES this one rather than stacking with it.
+    # Both banners are about the same hazard and the local one states it in the
+    # stronger form; printing both would put "verify against the rendered page"
+    # directly above "you cannot verify this here", which is the kind of
+    # self-contradiction a reader resolves by trusting whichever they read first.
+    if ocr and pdf != "local":
         front += [
             "> **Read by OCR, not extracted.** This attachment is page images, so "
             "every character here was guessed by a machine. Prose comes out well; "
@@ -1233,10 +1312,53 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
             "goes anywhere.**",
             "",
         ]
+    # **The closing line is conditional because it is an instruction, and the
+    # instruction is not executable everywhere.** It tells the reader to check
+    # the rendered page before quoting an equation or a table. For a paper kept
+    # locally that is true on one machine and false on the others, and a
+    # sentence printed into a file that travels has to be true wherever the file
+    # lands. This is the sixth entry in this repo's standing-sentence family and
+    # the first caught before it shipped rather than after.
+    # Resolved at WRITE time, which is the only time it is knowable: the
+    # extract travels to machines that cannot answer this question, and the
+    # machine that synthesized the row is by construction the one holding the
+    # bytes.
+    host = host_name()
+    where = f"`{host}`" if host != "unknown" else "the machine that filed it"
+    if pdf == "local":
+        if ocr:
+            # `library` asked for this case by name. Its own rules say an OCR'd
+            # scan is a finding aid and never a source, that tables and figures
+            # are read off the page, and that a scan's printed page range is
+            # checked before anything else. On a machine without the bytes all
+            # three are unexecutable -- so saying "verify before quoting" here
+            # would be asking for something that cannot be done. "You cannot
+            # verify this here" is a different instruction and the necessary one.
+            front += [
+                f"> **Read by OCR, and this paper's PDF is held only on {where}.** "
+                "Every character here was guessed by a machine, and on any other "
+                "machine there is no rendered page to check it against. **Do not "
+                "quote from this file, and do not read a number, a table or a "
+                f"figure out of it, from anywhere but {where}.** Zotero holds the "
+                "record for this paper, not the file.",
+                "",
+            ]
+        else:
+            front += [
+                f"> **This paper's PDF is held only on {where}**, not in Zotero — "
+                "the record is there, the file is not. Equations and table "
+                "structure do not survive extraction, so checking them against "
+                f"the page is still the rule, and it can only be done on {where}: "
+                f"`get_pdf.py {key}` works there and reports where to ask "
+                "elsewhere.",
+                "",
+            ]
+    check = ("check the PDF itself before quoting either" if pdf != "local"
+             else f"check the PDF itself before quoting either, on {where}")
     front += [
         f"*Cite as `{key}`; page markers below are the PDF's own "
-        "pagination. Equations and table structure do not survive extraction — "
-        "check the PDF itself before quoting either.*",
+        f"pagination. Equations and table structure do not survive extraction — "
+        f"{check}.*",
         "",
     ]
     return "\n".join(front) + body + "\n"
@@ -1305,6 +1427,188 @@ def write_extraction_report(rows: list, out: Path, extracted: int) -> None:
     (out / "extraction-report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
+
+
+def store_stems(store: Path) -> dict:
+    """`stem -> path` from one listing of the local store.
+
+    Same stem convention as `<out>/pdf/` -- `<citekey>` and `<citekey>-N` --
+    because the store IS an archive, just one that sits outside the synced
+    folder and is never emptied by a refresh. One listing rather than a probe
+    per record: the question here is "what is on this disk", and at ten
+    thousand papers that is the difference between a sweep and a stall.
+    """
+    idx: dict = {}
+    if not store.is_dir():
+        return idx
+    for path in sorted(store.iterdir()):
+        if not path.is_file() or not path.stat().st_size:
+            continue
+        stem = path.name[:len(path.name) - len(path.suffix)] if path.suffix else path.name
+        idx.setdefault(stem, path)
+    return idx
+
+
+def promote_pending(store: Path, keymap: dict, dry_run: bool = False) -> tuple:
+    """Rename each pending digest to the citation key the refresh just minted.
+
+    A paper digested since the last refresh is parked under its namespaced
+    record id, because at drop time it had no key and `assign_citekeys` is the
+    only thing allowed to give it one. This runs after the keys are assigned and
+    before the store is read, which is the one moment both facts are in hand.
+
+    A pending file whose record is not in this run's document listing is LEFT
+    where it is and reported. That is the empty-listing reasoning applied to a
+    rename: the file is somebody's only copy of a paper, and "the account did
+    not mention this record" is a sentence a broken run says too.
+
+    `dry_run` reports what it would name and renames nothing. The refresh's dry
+    run promises that nothing is written -- "no keys saved, no bib, no extracts"
+    -- and a rename of somebody's only copy of a paper is emphatically a write,
+    even though it is one this function would be happy to repeat later.
+    """
+    pending = store / ".pending"
+    promoted, problems = [], []
+    if not pending.is_dir():
+        return promoted, problems
+    for path in sorted(pending.iterdir()):
+        if not path.is_file():
+            continue
+        stem = path.name[:len(path.name) - len(path.suffix)] if path.suffix else path.name
+        record = stem.replace("_", ":", 1)
+        key = keymap.get(record)
+        if not key:
+            problems.append(f"{path.name}: no citation key for record {record} "
+                            "in this run -- left pending")
+            continue
+        target = store / f"{key}{path.suffix}"
+        if target.exists():
+            # Never write over a paper already in the store. Two files claiming
+            # one stem is the pairings problem in another costume, and the
+            # resolution is a person's, not a rename's.
+            problems.append(f"{path.name}: {target.name} is already in the "
+                            "store -- left pending, resolve by hand")
+            continue
+        if not dry_run:
+            path.rename(target)
+        promoted.append(key)
+    if not dry_run and not any(pending.iterdir()):
+        pending.rmdir()
+    return promoted, problems
+
+
+def store_attachments(docs: list, files_by_doc: dict, keymap: dict,
+                      backend: str, store: Path) -> tuple:
+    """Attachment rows for papers whose PDF this machine holds and Zotero does not.
+
+    These are **synthesized**, and that is the design rather than a shortcut.
+    The alternative was a second extraction pass beside `harvest_attachments`,
+    which would have meant a second copy of the no-text guard, the OCR
+    preservation, the garble repair and the stale-rules check -- the four
+    things in this file that exist because each of them was once got wrong. A
+    row shaped like the ones the account returns runs through the one pipeline
+    that already has them, and a paper kept locally is then extracted under
+    exactly the rules a paper in Zotero is.
+
+    Only records with NO attachment in the account get a row. A record that has
+    both is Zotero's to answer for: the account's copy is the one every machine
+    can reach, so it stays the extract's source and the store copy is a local
+    convenience `get_pdf.py` may serve.
+
+    The id is `store-<record id>`, which qualifies to `zotero:store-<key>`.
+    Two deliberate choices there, both of which were nearly got wrong.
+
+    **It stays inside the `zotero:` namespace** rather than minting a `local:`
+    one, because a locally held PDF is not a second backend -- it is the same
+    Zotero record with its bytes somewhere else. A second namespace would also
+    have put these entries permanently out of reach of `--prune-state`, whose
+    stale set is `local_id(k, backend)`-filtered: an entry no sweep can see is
+    an entry that accumulates forever once a store file is deleted. Inside the
+    namespace, a row that stops being synthesized stops being listed, and the
+    existing prune reaches it the same day. `library` named that open end.
+
+    **`store-`, not `local-`,** because `local_id()` already means "the id
+    local to this backend" and a `local-` attachment id would have read as a
+    tautology one letter away from a different sense of the same word. Also
+    `library`'s catch.
+    """
+    rows: dict = {}
+    paths: dict = {}
+    idx = store_stems(store)
+    if not idx:
+        return rows, paths
+    for doc in docs:
+        doc_id = doc.get("id")
+        if files_by_doc.get(doc_id):
+            continue
+        key = keymap.get(qualify(doc_id, backend))
+        if not key:
+            continue
+        found = []
+        for n in range(1, 50):
+            stem = key if n == 1 else f"{key}-{n}"
+            path = idx.get(stem)
+            if not path:
+                break
+            found.append(path)
+        if not found:
+            continue
+        rows[doc_id] = []
+        for n, path in enumerate(found):
+            fid = f"store-{doc_id}" if n == 0 else f"store-{doc_id}-{n + 1}"
+            paths[fid] = path
+            rows[doc_id].append({
+                "id": fid,
+                "filehash": file_md5(path),
+                "file_name": path.name,
+                "mime_type": "application/pdf" if path.suffix.lower() == ".pdf"
+                             else "application/octet-stream",
+            })
+    return rows, paths
+
+
+def file_md5(path: Path) -> str:
+    """The store file's hash, which is what makes a local extract idempotent.
+
+    `harvest_attachments` skips an attachment whose `filehash` matches the one
+    in state, and that is the whole reason a refresh over 2,700 papers costs
+    seconds rather than hours. A local row has no server-side hash to quote, so
+    it quotes the bytes themselves -- and a replaced file in the store is then
+    re-extracted for the same reason a replaced attachment is.
+    """
+    h = hashlib.md5()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def store_fetch(inner, paths: dict):
+    """`fetch` for a run whose attachments may be local or remote.
+
+    `paths` maps each synthesized attachment id to the file behind it, built
+    by `store_attachments` in the same pass that made the rows.
+
+    Composed rather than branched at the call site: `harvest_attachments` takes
+    exactly one `fetch`, deliberately, so that it cannot reach a backend its
+    caller did not name. A dispatcher keeps that property -- the local arm reads
+    a file this machine owns and the remote arm is whatever was passed in -- and
+    leaves the harvest loop with no idea that either exists.
+    """
+    def fetch(file_id: str) -> bytes:
+        path = paths.get(file_id)
+        if path is not None:
+            return Path(path).read_bytes()
+        if str(file_id).startswith("store-"):
+            # A synthesized id with no path behind it means the row and the
+            # index disagree, which must not become a network call against an
+            # id the account has never heard of.
+            raise RuntimeError(
+                f"{file_id}: a locally held attachment has no file behind it. "
+                "The store listing and the attachment rows were built from the "
+                "same pass, so this means the file was removed mid-run.")
+        return inner(file_id)
+    return fetch
 
 
 def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
@@ -1603,7 +1907,18 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                  ocr=from_ocr,
                                                  attachment=local_id(qual(f["id"]),
                                                                      backend)
-                                                 or f.get("id", ""))
+                                                 or f.get("id", ""),
+                                                 # Read off the id the row was
+                                                 # synthesized with, not off a
+                                                 # flag threaded down from the
+                                                 # caller: the one attachment
+                                                 # being written is the only
+                                                 # thing that knows where its
+                                                 # own bytes came from, and a
+                                                 # record can in principle hold
+                                                 # one of each.
+                                                 pdf=("local" if str(f.get("id", "")).startswith("store-")
+                                                      else "zotero"))
                         # Belt and braces. clean_page_text has already stripped
                         # these per page; if any reach here, something built text
                         # by another route and the extract would be invisible to

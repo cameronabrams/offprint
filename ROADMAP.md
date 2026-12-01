@@ -4140,6 +4140,80 @@ migration whose subject was Mendeley; rewriting them would make the record false
 rather than clean. Four open items that named deleted scripts were closed. The
 word stays where it names something that actually happened.
 
+### A record is not a copy: PDFs that stay on one machine — 0.53.0
+
+Cameron, 2026-12-01: *"I'd like to have the option of having digested papers in
+the local database without requiring the full PDF be uploaded to zotero"*, and
+then the constraint behind it — *"I'm really just concerned with running out of
+space on zotero. I can't put 10,000 pdfs there."*
+
+**Most of it was already true and nobody had noticed.** The refresh reads
+records and attachments on separate tracks: records drive citation keys,
+`library.bib`, `index.md` and `folders.json`; attachments drive `text/`. A
+record with no attachment already got a key, a bib entry and an index row — it
+simply got no extract. And the only `unlink` of an extract sits inside the
+per-attachment loop, so a record the account lists no attachments for is never
+visited and its extract survives every refresh indefinitely. The shape the
+request needed was already stable; what was missing was something to write the
+extract.
+
+**The design question was where the bytes live, and the answer is NOT a cache.**
+`~/.cache/offprint/pdf` was the tempting place and would have been wrong: a
+cache is defined by being safe to delete, and everything that writes to one has
+promised it can regenerate what it wrote. Nothing regenerates a paywalled PDF.
+The store is `~/.local/share/offprint/pdf` — XDG's durable category — overridable
+with `OFFPRINT_PDF_STORE`, and a test asserts the default has no `.cache`
+component, because that is the property that matters and it is one typo from
+being lost. `/home` has 2.0 TB free and Cameron confirms it is backed up.
+
+**Synthesized rows, not a second extraction pass.** `store_attachments` builds
+attachment rows shaped like the account's, and the refresh merges them into
+`files` before anything downstream. The alternative — a local extraction pass
+beside `harvest_attachments` — would have been a second copy of the no-text
+guard, the OCR preservation, the garble repair and the stale-rules check, which
+are the four things in that function that exist because each was got wrong once
+already. Merging early also handed three things over for free: the stem
+ordering, `write_index`'s `text` column, and `stale_state_entries`.
+
+**The namespace choice was nearly a permanent leak.** The announcement proposed
+`local:<record id>` for the new `state.json` keys. `library` pointed out that
+`stale_state_entries` filters on `local_id(k, backend)`, which returns `None`
+outside the namespace — so a `local:` entry would have been safe from
+`--prune-state` and also permanently unreachable by it, accumulating forever
+once its store file was deleted. Keeping the ids inside `zotero:` as
+`store-<record id>` makes them prunable by the sweep that already exists: a row
+that stops being synthesized stops being listed, and the entry goes stale the
+same day. They also caught the name — `local_id()` means "the id local to this
+backend", a different sense of the word one letter away.
+
+**The closing line of every extract is an instruction, and it stopped being
+executable everywhere.** *"Check the PDF itself before quoting either"* is true
+on the machine with the bytes and false on the others, and the extract travels
+while the PDF does not. It is conditional now and names the host. `library`
+asked for the `ocr: true` + `pdf: local` case specifically: three of their
+standing rules require the rendered page, so on a machine without it the honest
+instruction is "you cannot verify this here" rather than "verify before
+quoting". The two banners replace rather than stack — printing both would put a
+demand for a check directly above a statement that the check is impossible.
+**Sixth entry in the standing-sentence family, and the first caught before it
+shipped.**
+
+**And the fifth was still live while this was being written.** `library` grepped
+the mirror: all 2,857 extracts still read *"check the PDF in Mendeley"*. 0.52.0
+changed what `text_document` writes and this session said the files would catch
+up on the next refresh. They will not — `harvest_attachments` skips an unchanged
+attachment and `continue`s before the footer is written, so the sentence is
+frozen for every paper nobody re-reads. The standing list in CLAUDE.md said
+three surviving mentions when the true answer was four, which made a gap read as
+a decision. `--reassess` is the route and it is Cameron's call: 2,857 re-reads
+to change one line of boilerplate.
+
+**Not done, deliberately: evacuating what is already in Zotero.** Scope is new
+papers only. The 2,739 existing attachments stay, and pulling them down to
+reclaim quota is a separate decision with a separate announcement — the
+machinery for it (`mode == "keep"` plus `--backfill`) already exists and was
+built for exactly that.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

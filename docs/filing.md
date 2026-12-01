@@ -93,6 +93,43 @@ moment the key exists, rather than downloading a second copy.
 The folder syncs, so you can drop a PDF on the Windows desktop and file it from
 anywhere. Nothing is uploaded until you confirm.
 
+### Keeping the PDF off Zotero
+
+Zotero's storage will not hold ten thousand papers. `--local` files the
+**record** and keeps the file here:
+
+```
+uv run --script zotero_inbox.py --local --yes
+```
+
+The record still goes to Zotero, because the record is what says you found this
+paper at least once — it is only the bytes that stay behind, in
+`~/.local/share/offprint/pdf`. Everything else about filing is unchanged:
+the same identification, the same four refusals, the same dry run.
+
+The next refresh gives the paper its citation key, renames the stored file to
+match, and extracts it exactly as it would a paper in Zotero — the same
+no-text check, OCR handling and garbled-page repair, because it runs through the
+same code. Until that refresh the file waits under its record id in
+`<store>/.pending/`, since a citation key is minted once, by the refresh, and
+nothing else is allowed to invent one.
+
+The extract that comes out says `pdf: local` in its front matter and names the
+machine holding the file, because on any other machine `get_pdf.py` cannot
+produce the page and the usual advice to check a quotation against it does not
+apply there.
+
+**Promoting a paper later** is the command you already have:
+
+```
+uv run --script zotero_inbox.py --key Muller2020Yield \
+    ~/.local/share/offprint/pdf/Muller2020Yield.pdf --yes
+```
+
+After that the record has a real attachment, the next refresh re-extracts from
+Zotero's copy, and the front matter stops saying `local`. An OCR'd extract is
+not downgraded by that re-read: the refresh keeps the better of the two.
+
 
 ## Adding a paper with no PDF behind it
 

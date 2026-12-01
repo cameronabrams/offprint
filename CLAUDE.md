@@ -97,6 +97,7 @@ Two habits that came out of the same failure, and are cheaper than the debugging
 | `<out>/.mirror/` | `citekeys.json`, `state.json`, `removed.tsv`, `pairings.tsv`, `inbox-plan.json`, `mirror.log` | travels with the library, so every machine agrees what a citation key means and nobody re-extracts 2500 PDFs |
 | `~/.config/offprint` (`%LOCALAPPDATA%` on Windows) | the Zotero API key | per-machine on purpose: a public repo and a synced library both stay free of credentials |
 | `~/.cache/offprint/pdf` | fetched PDFs | outside the library so grabbing one doesn't sync it everywhere. The directory named for the retired backend is still read while anything is in it: 536 MB across 251 files is, and a hard switch would re-download in silence rather than erroring |
+| `~/.local/share/offprint/pdf` (`OFFPRINT_PDF_STORE`, `%LOCALAPPDATA%` on Windows) | PDFs kept off Zotero on purpose | **an archive, not a cache** — for a digested-but-unpromoted paper this is the only copy anywhere. Per-machine and deliberately outside the synced tree, which is what keeps ten thousand PDFs off the laptops |
 
 Moving any of those three out of its column breaks something real. The state
 directory in particular is load-bearing. It used to carry a migration out of the
@@ -217,12 +218,84 @@ one that exists, `zotero_attach.py` uploads the archive, and
 `zotero_delete.py` removes a record. **All five act on someone's real library,
 and this session is not the one that runs them.**
 
-### The retired backend's name, where it survives on purpose
+### A record is not a copy, and from 0.53.0 they come apart
+
+Cameron, 2026-12-01: *"I'm really just concerned with running out of space on
+zotero. I can't put 10,000 pdfs there."* So a digested paper now gets a Zotero
+**record** — which is what says "I found this at least once" — while its PDF
+stays on the machine that filed it, until somebody decides that paper is worth
+promoting. `zotero_inbox.py --local` is the filing path and nothing else about
+filing changed.
+
+**Scope is new papers only.** The 2,739 attachments already in Zotero stay
+exactly where they are; nothing evacuates them and nothing deletes them. If that
+ever changes it is a separate decision with a separate announcement, and
+`harvest_attachments`'s `mode == "keep"` plus `--backfill` is the machinery that
+would do the pulling.
+
+**The store is an archive and must never become a cache.** `~/.cache` is the
+wrong column of the table above by definition: everything that writes there has
+promised it can regenerate what it wrote, and nothing can regenerate a paywalled
+PDF. This repo already runs the small version of that mistake —
+`~/.cache/mendeley-mirror/pdf`, 536 MB that cannot be fetched again — and
+`get_pdf.py`'s fallback exists to end it, not to be scaled up forty times.
+
+**The local rows are SYNTHESIZED into the one extraction pipeline, not given
+their own.** `store_attachments` builds rows shaped like the account's and
+`zotero_source.py` merges them into `files` before anything downstream. That was
+the whole design decision: a separate local pass would have meant a second copy
+of the no-text guard, the OCR preservation, the garble repair and the
+stale-rules check — the four things in `harvest_attachments` that are each there
+because each was once got wrong. Merging early also means the ordering pass,
+`write_index` and `stale_state_entries` need no local special case.
+
+**The id is `store-<record id>`, inside the `zotero:` namespace.** Two traps
+avoided, both named by `library`. A `local:` namespace would have read as a
+second backend when it is the same Zotero record with its bytes elsewhere — and,
+worse, `stale_state_entries` filters on `local_id(k, backend)`, so a `local:`
+entry would have been permanently unreachable by `--prune-state` and would
+accumulate forever once its store file was deleted. Inside the namespace, a row
+that stops being synthesized stops being listed, and the existing prune reaches
+it the same day. `store-` rather than `local-` because `local_id()` already
+means "the id local to this backend" and the two senses of the word sat one
+letter apart.
+
+**A key is still minted exactly once, by the refresh.** A paper digested since
+the last refresh has no citation key, so it parks under its record id in
+`<store>/.pending/` and `promote_pending` renames it when the refresh has named
+it. Filing with a key already known skips that step. What the digest must never
+do is invent the key — that is the second authority `zotero_push.py` refuses to
+become, and the pending directory exists precisely so it does not have to.
+
+**The extract's closing line is now conditional, because it is an instruction.**
+It tells the reader to check the rendered page before quoting an equation or a
+table. For a `pdf: local` paper that is executable on one machine and not on the
+others, and a sentence printed into a file that travels has to be true wherever
+the file lands. `library` asked for the `ocr: true` + `pdf: local` case by name:
+their own rules make an OCR'd scan a finding aid and never a source, so on a
+machine without the bytes the honest instruction is "you cannot verify this
+here", not "verify before quoting". The two banners do not stack — printing both
+would put a demand for a check directly above a statement that the check is
+impossible, and a reader resolves that by trusting whichever they read first.
+**This is the sixth entry in this file's standing-sentence family and the first
+caught before it shipped rather than after.**
+
+An extract with no `pdf:` line reads as `zotero`, which is what every one of the
+2,857 written before the field existed actually is. The permissive default is
+also the safe one: it fails toward "try the network", not toward "this paper has
+no PDF".
+
+### The retired backend's name, where it still survives
 
 The expunge of 2026-11-13 was total in the code and the prose. What is left is
-**data already written**, and each of these is a fact about files on disk rather
-than a choice this repo is still making. Do not "finish the job" on any of them
-without doing the migration that goes with it:
+**data already written** — facts about files on disk rather than choices this
+repo is still making. Do not "finish the job" on any of them without doing the
+migration that goes with it.
+
+**Three of the four are deliberate. The fourth is a miss**, found by `library`
+on 2026-12-01 and listed last. The section used to say three and to call all of
+them intentional, which made a gap read as a decision; that is the error the
+fourth entry is really about.
 
 - **`KNOWN_BACKENDS` and `LEGACY_BACKEND` in `mirror.py`.** `citekeys.json`
   holds 2,739 `mendeley:` entries and `state.json` 2,745, in Cameron's live
@@ -248,8 +321,24 @@ without doing the migration that goes with it:
   Docs project breaks every link already pointing at it, and the unit was
   installed by hand in `~/.config/systemd/user/` and is `disabled` deliberately.
 
-Two of the three end the same way the `~/Sync/mendeley` fallback did — as a
+- **The footer in 2,857 extracts already on disk, and this one is NOT on
+  purpose.** Every extract in the live library still reads *"check the PDF in
+  Mendeley"*. `library` grepped it on 2026-12-01: 2857 of 2857, not a residue.
+  0.52.0 changed the sentence `text_document` writes and this session said the
+  files would catch up on the next refresh. **They will not, and the reason is
+  in this repo's own code.** `harvest_attachments` skips an attachment whose
+  extract exists and whose filehash is unchanged, and it `continue`s before the
+  footer is written — so the sentence is frozen for every paper nobody re-reads,
+  which is nearly all of them. No ordinary refresh will ever move it.
+
+  `--reassess` over the library is the route, and it is **Cameron's call**: it
+  re-reads 2,857 attachments to change one line of boilerplate. Recorded here
+  rather than quietly fixed because the claim was made out loud and was wrong,
+  and because the standing list above said three when the true answer was four.
+
+Two of the first three end the same way the `~/Sync/mendeley` fallback did — as a
 deletion once nothing is left on the old name, not as a permanent accommodation.
+The fourth ends with a sweep or not at all.
 
 `zotero_attach.py` is dry-run by default instead, because a per-file prompt
 across 2,740 files is not a safeguard. It never creates an attachment item: where

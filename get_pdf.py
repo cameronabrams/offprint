@@ -11,8 +11,21 @@ searchable and quotable. But extraction drops figures, structures and table
 layout, so sometimes the real document is the thing you need -- to look at a
 deposited structure, read a figure, or check a table.
 
-**Three sources, in this order, and the first needs nothing.**
+**Four sources, in this order, and only the last needs an account.**
 
+0. **This machine's own PDF store**, `~/.local/share/offprint/pdf`
+   (`OFFPRINT_PDF_STORE` overrides it). First, and not for speed: since 0.53.0
+   a paper can be digested without its PDF ever going to Zotero, and for those
+   papers this directory holds the only copy that exists anywhere. An order
+   that reached the network first would turn "the file is right here" into an
+   authentication error and then a 404 with nothing behind it. Served **in
+   place**, like the archive and for the same reason -- these bytes are
+   somebody's only copy and are not this script's to move.
+
+   On another machine they are simply unreachable, and that is reported by
+   name. A record with no attachment used to mean one thing -- deleted from the
+   account, extract possibly the last copy -- and now usually means the
+   opposite, so the two are never printed as one sentence.
 1. The local cache, from an earlier fetch.
 2. **`<out>/pdf/`, the archive**, when there is one. No network, no
    credentials, no account, and the file is served **in place** -- it belongs to
@@ -51,7 +64,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
-    from mirror import DEFAULT_OUT, load_json, mirror_state_dir
+    from mirror import DEFAULT_OUT, load_json, mirror_state_dir, pdf_store
     from zotero import Zotero, load_zotero_credentials
 except ImportError:
     sys.exit("get_pdf.py must sit in the same folder as mirror.py")
@@ -84,6 +97,32 @@ def cache_dir() -> Path:
         return old
     new.mkdir(parents=True, exist_ok=True)
     return new
+
+
+def extract_says_local(out: Path, key: str) -> bool:
+    """Whether this paper's extract says its PDF was kept off Zotero.
+
+    Reads the extract rather than the account, because the account is exactly
+    what is unavailable when this question matters -- on a laptop, offline, or
+    for a record whose attachment listing is empty for either of two reasons.
+
+    **An absent `pdf:` field reads as `zotero`**, which is what it means: every
+    extract written before 2026-12-01 was made from an attachment that was in
+    the account at the time, and those files are not rewritten to add a field.
+    So this answers False for them, and the caller's message stays the one that
+    was right for the whole library until this flag existed.
+    """
+    path = out / "text" / f"{key}.md"
+    try:
+        head = path.read_text(encoding="utf-8", errors="replace")[:1200]
+    except OSError:
+        return False
+    # Front matter only: the body of a paper about local storage must not be
+    # able to answer a question about where its own bytes are.
+    if not head.startswith("---"):
+        return False
+    front = head.split("\n---", 1)[0]
+    return any(line.strip() == "pdf: local" for line in front.splitlines())
 
 
 def archive_index(pdf_dir: Path) -> dict:
@@ -453,7 +492,9 @@ def open_locally(path: Path) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Fetch one paper's PDF: archive first, then Zotero.")
+    ap = argparse.ArgumentParser(
+        description="Fetch one paper's PDF: this machine's store first, "
+                    "then the cache and archive, then Zotero.")
     ap.add_argument("keys", nargs="*",
                     help="citation keys, e.g. Muller2020Yield. A record with more "
                          "than one attachment: Muller2020Yield-2 is the second, "
@@ -503,6 +544,9 @@ def main() -> int:
     dest = (args.dest or cache_dir()).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
     archived = archive_index(out / "pdf")
+    # This machine's own store, laid out by the same `<citekey>[-N].<suffix>`
+    # stems the archive uses, so one index function reads both.
+    stored = archive_index(pdf_store())
 
     # Resolve keys and serve anything already local BEFORE touching the network,
     # so a typo, a cache hit or an archived paper never needs an account at all.
@@ -515,6 +559,24 @@ def main() -> int:
             print(f"! unknown citation key {key!r}" + (f" -- did you mean {near}?" if near else ""))
             status = 1
             continue
+        # THE LOCAL STORE FIRST, and it is first for a reason that is not
+        # speed. For a paper digested but never promoted, this is the only copy
+        # that exists anywhere -- Zotero has the record and no attachment -- so
+        # a lookup order that reached the network before reading this directory
+        # would turn "the file is right here" into an authentication error, and
+        # then into a 404 with no PDF behind it.
+        #
+        # Served IN PLACE, like the archive and for the same reason: these bytes
+        # are somebody's only copy and are not this script's to copy, rename or
+        # quarantine. The cache-hygiene branch below is about files this script
+        # put where it can replace them.
+        in_store = stored.get(key)
+        if in_store:
+            print(in_store)
+            if args.open_after:
+                open_locally(in_store)
+            continue
+
         target = dest / f"{key}.pdf"
         if not target.exists():
             stray = doi_filed(out, dest, key)
@@ -560,8 +622,24 @@ def main() -> int:
         pdfs = [f for f in zotero_pdfs_for(z, doc_id)
                 if "pdf" in (f.get("mime_type") or "").lower()]
         if not pdfs:
-            print(f"! {key}: not in <out>/pdf/ and Zotero has no PDF attachment "
-                  "on this record")
+            # SAY WHICH OF THE TWO THIS IS. A record with no attachment used to
+            # mean one thing -- the file was deleted from the account and the
+            # extract may be the only copy left. Since 2026-12-01 it usually
+            # means the opposite: the paper was digested deliberately and its
+            # PDF is on the machine that filed it, which is a fact about where
+            # you are standing rather than a loss. Reporting both as one
+            # sentence would send a reader hunting for a paper that is sitting
+            # on another disk, and would bury the real losses among them.
+            if extract_says_local(out, key):
+                print(f"! {key}: digested with its PDF kept locally, and this "
+                      f"machine's store ({pdf_store()}) does not have it. The "
+                      "bytes are on the machine that filed it; Zotero holds the "
+                      "record only. Promote it there with "
+                      f"`zotero_inbox.py --key {key} <file>` if it should "
+                      "travel.")
+            else:
+                print(f"! {key}: not in the local store, not in <out>/pdf/, and "
+                      "Zotero has no PDF attachment on this record")
             status = 1
             continue
         chosen, why = choose_attachment(pdfs, out, key, nth)

@@ -51,6 +51,8 @@ from mirror import (DEFAULT_OUT, KNOWN_BACKENDS, __version__,  # noqa: E402
                              annotation_markdown, local_id, mirror_state_dir,
                              qualify, split_id,
                              require_ocr_stack,
+                             pdf_store, promote_pending, store_attachments,
+                             store_fetch,
                              save_json, write_bibtex, write_extraction_report,
                              write_folders, write_index, write_status)
 from zotero_attach import load_pairings  # noqa: E402
@@ -1253,6 +1255,46 @@ def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
     phases.mark("fetch attachments (one bulk query)")
     print(f"  attachments: {sum(len(v) for v in files.values())}")
 
+    # PAPERS THIS MACHINE HOLDS AND ZOTERO DOES NOT.
+    #
+    # Merged into `files` here, before everything downstream, and that position
+    # is the design. Three things then get them for free rather than needing a
+    # second implementation each:
+    #
+    # - `order_by_recorded_stems` and the pairings pass, so a locally held
+    #   attachment takes a stem by the same rule every other one does;
+    # - `stale_state_entries`, which computes its stale set from THIS run's
+    #   listing. A synthesized row is listed, so `--prune-state` leaves it
+    #   alone -- and the day its file leaves the store the row stops being
+    #   synthesized, the entry becomes stale, and the existing prune reaches
+    #   it. `library` asked how these would ever be cleanable; that is how,
+    #   and it needed no new sweep;
+    # - `write_index`, whose `text` column reads "there is a file but no text
+    #   came out of it" rather than "there is no file", which for a paper
+    #   sitting on this disk is the true one.
+    #
+    # Extraction gets them for free too, which was the point: the no-text
+    # guard, the OCR preservation, the garble repair and the stale-rules check
+    # are each in `harvest_attachments` because each was once got wrong, and a
+    # separate local pass would have been a second place to get them wrong
+    # again.
+    store = pdf_store()
+    promoted, pending_problems = promote_pending(store, keymap, dry_run=dry_run)
+    if promoted:
+        print(f"  local store: {'would name' if dry_run else 'named'} "
+              f"{len(promoted)} newly digested paper(s): "
+              + ", ".join(sorted(promoted)[:10])
+              + (" ..." if len(promoted) > 10 else ""))
+    for line in pending_problems:
+        print(f"  ! local store: {line}")
+    local_rows, local_paths = store_attachments(docs, files, keymap, BACKEND, store)
+    if local_rows:
+        n = sum(len(v) for v in local_rows.values())
+        print(f"  local store: {n} attachment(s) on {len(local_rows)} record(s) "
+              f"held here and not in Zotero ({store})")
+        for doc_id, rows in local_rows.items():
+            files.setdefault(doc_id, []).extend(rows)
+
     # Loaded HERE rather than beside the extraction, because the attachment
     # order comes out of it and the order decides the archive stems.
     state = load_json(mirror / "state.json", {})
@@ -1308,7 +1350,8 @@ def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
     # the second costs only the second.
     try:
         fetched, skipped, failed, report = harvest_attachments(
-            zotero_fetch(z), harvest, keymap, docs_by_id, out, state, "text",
+            store_fetch(zotero_fetch(z), local_paths),
+            harvest, keymap, docs_by_id, out, state, "text",
             BACKEND, state_path=mirror / "state.json", ocr=ocr,
             reassess=reassess)
         save_json(mirror / "state.json", state)

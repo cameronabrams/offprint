@@ -11,9 +11,26 @@ uv run --script get_pdf.py Muller2020Yield --open # and open it
 uv run --script get_pdf.py Muller2020Yield-2     # the SECOND attachment
 ```
 
-**Three sources, in order, and the first two need no account.** The local
-cache; then `<out>/pdf/`, if this machine holds an archive — served *in place*,
-since that directory belongs to the mirror; then Zotero.
+**Four sources, in order, and only the last needs an account.** This machine's
+own PDF store; the local cache; then `<out>/pdf/`, if this machine holds an
+archive — served *in place*, since that directory belongs to the mirror; then
+Zotero.
+
+The store comes first, and not for speed. Since 0.53.0 a paper can be digested
+without its PDF going to Zotero at all — the record goes up, the file stays here
+— and for those papers this directory holds the only copy that exists anywhere.
+A lookup order that reached the network first would turn "the file is right
+here" into an authentication error and then a 404 with no PDF behind it. It
+lives at `~/.local/share/offprint/pdf` (`%LOCALAPPDATA%\offprint\pdf` on
+Windows, or wherever `OFFPRINT_PDF_STORE` points), is served in place like the
+archive, and is never emptied by a refresh.
+
+**On another machine, a paper kept this way cannot be fetched**, and `get_pdf.py`
+says so by name rather than reporting it as missing — a record with no
+attachment used to mean one thing, that the file was deleted from the account,
+and it now usually means the opposite. The extract carries the answer too: its
+front matter says `pdf: local` and its banner names the machine holding the
+bytes. An extract with no `pdf:` line predates the field and means `zotero`.
 
 On Cameron's library the middle one is empty: the archive was a transit buffer
 for the migration between backends and was deleted on 2026-10-02 once every

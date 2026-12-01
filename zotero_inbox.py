@@ -86,7 +86,9 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mirror import (DEFAULT_OUT, __version__, load_json,  # noqa: E402
-                             looks_like_pdf, mirror_state_dir, save_json)
+                             looks_like_pdf, mirror_state_dir, pdf_store,
+                             pending_store, qualify, store_pending_name,
+                             save_json)
 from identify import existing_document, has_content, identify, title_of  # noqa: E402
 from fromdoi import from_doi  # noqa: E402
 from zotero_attach import ZoteroWriter, storage_attachments  # noqa: E402
@@ -355,10 +357,21 @@ def plan_record(path: Path, plan: dict) -> dict:
             "plan": dict(plan)}
 
 
-def write_inbox_plan(out: Path, files: dict, no_create: bool) -> Path:
+def write_inbox_plan(out: Path, files: dict, no_create: bool,
+                     local: bool = False) -> Path:
+    """Record the approved list, and the flags that change what approving means.
+
+    `local` is here for the same reason `no_create` is, and it matters more:
+    `--no-create` changes whether a record is made, `--local` changes **where
+    the bytes go**. A dry run read as "upload these to Zotero", executed with
+    `--local`, would put them somewhere else entirely -- and the general rule
+    this file already states is that if the live run can derive a different
+    outcome from the same command, it owes the human the difference rather than
+    the action.
+    """
     path = inbox_plan_path(out)
     save_json(path, {"version": __version__, "no_create": no_create,
-                     "files": files})
+                     "local": local, "files": files})
     return path
 
 
@@ -405,6 +418,11 @@ def main() -> int:
     ap.add_argument("--no-create", action="store_true",
                     help="refuse a paper no record holds, instead of creating "
                          "the record for it")
+    ap.add_argument("--local", action="store_true",
+                    help="create the Zotero RECORD but keep the PDF on this "
+                         "machine instead of uploading it. The next refresh "
+                         "names and extracts it; promote it to Zotero later "
+                         "with --key.")
     ap.add_argument("--keep-inbox", action="store_true",
                     help="leave filed PDFs in <out>/inbox/ instead of moving "
                          "them to ~/.cache/offprint/filed/")
@@ -441,13 +459,26 @@ def main() -> int:
             die("--no-create differs from the dry run that was approved, so "
                 "the approval does not describe this run. Re-run the dry run "
                 "with the flags you mean.")
+        if bool(saved.get("local")) != bool(args.local):
+            die("--local differs from the dry run that was approved, and it "
+                "decides whether these PDFs go to Zotero or stay on this "
+                "machine. The approval does not describe this run. Re-run the "
+                "dry run with the flags you mean.")
 
     api_key, user_id = load_zotero_credentials()
     z = Zotero(api_key, user_id)
     writer = ZoteroWriter(z)
 
-    print(f"offprint {__version__} zotero_inbox: "
-          f"{'filing' if args.yes else 'DRY RUN -- nothing is created or uploaded'}")
+    # SAY WHICH OF THE TWO THIS RUN IS, in the header, every time. `--local`
+    # changes what the word "filing" means -- the record still goes to Zotero
+    # and the PDF deliberately does not -- and a reader who skims the header
+    # and sees "filing" has no way to tell afterwards which kind of run wrote
+    # the output they are reading.
+    what = "filing" if args.yes else "DRY RUN -- nothing is created or uploaded"
+    print(f"offprint {__version__} zotero_inbox: {what}")
+    if args.local:
+        print(f"  --local: the Zotero RECORD only. PDFs stay on this machine "
+              f"in {pdf_store()} and are NOT uploaded.")
     print(f"  {len(files)} file(s)\n")
 
     # Asked once, before the loop, and only when identification might need it.
@@ -532,6 +563,68 @@ def main() -> int:
                 continue
 
         data = path.read_bytes()
+
+        if args.local:
+            # DIGEST WITHOUT UPLOADING. The record is in Zotero -- that is what
+            # says "I found this paper at least once" -- and the bytes stay on
+            # this machine, because Zotero's storage will not hold ten thousand
+            # of them.
+            #
+            # It parks under the RECORD ID, not the citation key, even when a
+            # key is already known. A key is minted once by `assign_citekeys`
+            # and the refresh is the only thing that mints it; naming the file
+            # here for a record created forty seconds ago would mean this
+            # script deciding a key, which is the second authority
+            # `zotero_push.py` refuses to become. `promote_pending` renames it
+            # the moment the refresh has named the paper.
+            #
+            # COPIED, THEN RETIRED, never moved directly: `retire_filed` is
+            # what takes the original out of inbox/, and it must not run until
+            # the store copy is readable. The order here is the same rule as
+            # "only after the upload is confirmed" below -- the file does not
+            # leave the one place it is until it is somewhere else.
+            # A paper whose key is ALREADY minted skips the pending step
+            # entirely and lands at its final name. The pending area exists for
+            # the one case that needs it -- a record so new that no refresh has
+            # named it -- and routing a known key through it would mean a
+            # rename nobody needed and a window where the file is under a name
+            # no reader would look for.
+            if citekey:
+                store = pdf_store()
+                store.mkdir(parents=True, exist_ok=True)
+                target = store / f"{citekey}.pdf"
+            else:
+                pending = pending_store()
+                pending.mkdir(parents=True, exist_ok=True)
+                target = pending / store_pending_name(qualify(item_key, "zotero"))
+            if target.exists() and target.read_bytes() == data:
+                print(f"      already in the local store as {target.name}")
+            elif target.exists():
+                print(f"      ! {target.name} is already pending with different "
+                      "bytes -- not overwritten, resolve by hand")
+                skipped += 1
+                continue
+            else:
+                target.write_bytes(data)
+                print(f"      kept {len(data):,} bytes locally as {target}")
+                if citekey:
+                    print(f"      NOT uploaded to Zotero. The next refresh "
+                          f"extracts it; promote it later with "
+                          f"`zotero_inbox.py --key {citekey} {target}`")
+                else:
+                    print(f"      NOT uploaded to Zotero. Run a refresh to name "
+                          f"and extract it; promote it later with "
+                          f"`zotero_inbox.py --key <citekey> "
+                          f"{pdf_store()}/<citekey>.pdf`")
+            filed += 1
+            handled.add(path.name)
+            note = retire_filed(path, args.keep_inbox)
+            if note:
+                print(f"      ! {note}")
+            else:
+                retired += not args.keep_inbox
+            continue
+
         # A record with no citation key yet has nothing to name the file after,
         # so it keeps the name the human downloaded it under. The next refresh
         # archives it under the stem, and zotero_attach.py can rename it later;
@@ -582,7 +675,8 @@ def main() -> int:
     if not args.yes:
         print("\nDry run. Nothing was created and nothing was uploaded.")
         if sweep:
-            plan_file = write_inbox_plan(args.out, recorded, args.no_create)
+            plan_file = write_inbox_plan(args.out, recorded, args.no_create,
+                                         args.local)
             print(f"The {len(recorded)} file(s) above are recorded in "
                   f"{plan_file}. "
                   "A later --yes files those and refuses anything that has "
