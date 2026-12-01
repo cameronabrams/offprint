@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.53.2"
+__version__ = "0.54.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -1362,6 +1362,62 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
         "",
     ]
     return "\n".join(front) + body + "\n"
+
+
+# The two forms the generated closing line has taken. `split_generated` is the
+# inverse of `text_document`, and an inverse has to know every form its forward
+# direction ever emitted -- the oldest surviving extract in Cameron's library,
+# `Piepenbrink2009Methods-2`, still carries the 2025 wording and CRLF endings.
+CITE_LINE_PREFIXES = ("*Cite as ", "*Extracted text. Cite as ")
+
+
+def split_generated(raw: str) -> tuple[str, str]:
+    """An extract split into what this tool GENERATED and what it EXTRACTED.
+
+    The boundary matters because the two have completely different standing.
+    The body is the durable artifact -- verbatim text from a PDF that is now
+    deleted, which `findings/` quotes verify against and `citations/` maps page
+    markers out of. The preamble is front matter, a heading, an optional banner
+    and one closing sentence, all of them regenerated from the record and the
+    tool's current wording.
+
+    **A change to the preamble is not a change to the paper**, and conflating
+    the two is what froze 2,857 extracts naming a retired backend: the wording
+    moved in 0.52.0, and nothing rewrites an extract whose attachment has not
+    changed. It is also why `citemap.extract_sha` hashes what this returns as
+    the body and not simply "everything after the front matter" -- that older
+    reading put the closing sentence inside the hash, so correcting boilerplate
+    would have marked all 2,697 page maps stale for a line no page map depends
+    on.
+
+    **The fallback is the pre-0.54.0 definition, byte for byte**, for a file
+    with no closing line at all. Returning `("", raw)` was the first instinct
+    and was wrong: it would have thrown away the front-matter exemption this
+    function is also responsible for, so a title corrected in Zotero would
+    start moving the hash of exactly those files. Degrading to the older rule
+    cannot hide anything that rule did not already hide, and keeps the two
+    promises independent. No extract in the live library takes this path --
+    all 2,857 carry one of the two closing forms -- which is precisely why it
+    needed to be chosen on reasoning rather than on evidence.
+    """
+    lines = raw.split("\n")
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for j in range(1, min(len(lines), 80)):
+            if lines[j].strip() == "---":
+                start = j + 1
+                break
+    for k in range(start, min(len(lines), start + 40)):
+        if lines[k].startswith(CITE_LINE_PREFIXES):
+            end = k + 1
+            if end < len(lines) and lines[end].strip() == "":
+                end += 1
+            return "\n".join(lines[:end]), "\n".join(lines[end:])
+    if raw.startswith("---"):
+        parts = raw.split("---", 2)
+        if len(parts) == 3:
+            return "---" + parts[1] + "---", parts[2]
+    return "", raw
 
 
 def write_extraction_report(rows: list, out: Path, extracted: int) -> None:

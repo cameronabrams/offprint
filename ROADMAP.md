@@ -4257,6 +4257,77 @@ exists on the machine that happens to be running.** The others were
 `get_pdf.py`'s cache fallback asking `not new.is_dir()` in 0.52.0, and the
 `~/Sync/mendeley` path fallback before it.
 
+### Generated boilerplate is not the paper — 0.54.0
+
+Cameron, 2026-12-01: *"nothing should refer to mendeley anymore -- what is
+going on with those extracts?"*
+
+**What was going on is a property of the refresh that is otherwise entirely
+good.** An attachment whose filehash has not changed is skipped before anything
+is written, which is what makes a refresh over 2,780 records take seconds. The
+cost, unnoticed until `library` grepped for it, is that the generated preamble
+of `text/<key>.md` freezes at whatever version wrote it. 0.52.0 changed the
+closing sentence; all 2,857 extracts still carried the old one, and no ordinary
+refresh would ever have moved them. Not 2,857 references — one sentence, 2,857
+times, plus a dead `mendeley_id:` field on the four oldest files.
+
+**`--reassess` was the wrong tool and was recommended twice before anyone
+looked hard.** It re-reads every attachment under current extraction rules,
+which have changed a great deal since most of these were written — garbled-page
+repair, page-repeated stamp detection, shift-encoding. It would have rewritten
+BODIES to fix a sentence: hours of network, text that `findings/` quotes verify
+against changed underneath them, and page maps invalidated for real. The right
+tool reads no PDFs and touches no network.
+
+**The repair exposed a promise `extract_sha` had never kept.** Its docstring
+says it hashes "the BODY and not the whole file", precisely so a front-matter
+rewrite does not mark 1,048 page maps stale. It split on `---` and kept
+everything after the front matter — which includes the heading and the closing
+sentence. So the exemption stopped one line short of the thing most likely to
+change, and correcting the frozen copies would have marked all 2,697
+`citations/` files stale: a false alarm at scale, in the report whose whole job
+is to catch real drift. `split_generated` now draws the line where
+`text_document` draws it.
+
+**Its fallback was chosen on reasoning, because no evidence could reach it.**
+For a file with no closing line, returning "the whole file is body" was the
+first instinct and would have silently withdrawn the *front-matter* exemption
+from exactly those files. It degrades to the pre-0.54.0 split byte for byte
+instead, which cannot hide anything the older rule did not already hide. No
+extract in the live library takes that path, which is why a test does.
+
+**What makes an automated edit over 2,857 irreplaceable files defensible is
+the per-file proof, not the pattern.** Each rewrite must return a
+byte-identical body and preserve its line endings, or it is refused and
+reported. That check earned itself immediately: `Piepenbrink2009Methods-2` is
+CRLF throughout and the only one, so a rewrite in text mode would have
+re-terminated all 1,040 of its lines to correct one sentence. It is also the
+only file still carrying the 2025 wording (`*Extracted text. Cite as ...`), has
+no `ocr:` key, and carries `mendeley_id:` — the oldest surviving extract, and a
+four-way outlier that a sample of one would have missed in every direction.
+
+**The restamp carries the sharper guard.** A `citations/` file whose stored
+hash had ALREADY drifted is drifting for a reason this migration did not cause,
+and restamping it would erase the one signal the stamp exists to carry. Those
+are measured under the old definition against the original text, before
+anything is touched, and left stale. Two of 2,697 were — `Kidd2002Angiogenesis`
+and `Sine1979Functional` — found by the guard on live data rather than by a
+test. Fixing a cosmetic staleness while hiding a real one would have been worse
+than doing nothing.
+
+**Three mentions survive permanently and are content, not residue.**
+`Freed1998Hiv` cites a person whose surname contains the string;
+`Huang2022Effect`'s data-availability statement names a live data repository
+with a working DOI; and `Themendeleysupportteam2011Getting` is that product's
+own getting-started guide, filed as a paper, with a citation key that is a
+contract. A substitution narrow enough to be safe — the whole sentence, not the
+name — puts all three structurally out of reach, since the body is concatenated
+back unexamined. **Content is never rewritten to make a grep come back clean.**
+
+Verified before release on a copy of the live mirror rather than on fixtures:
+2,857 files, 0 bodies changed, 0 line endings changed, 2,695 stamps updated and
+2 correctly left stale.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

@@ -92,7 +92,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from mirror import DEFAULT_OUT, __version__, save_json  # noqa: E402
+from mirror import DEFAULT_OUT, __version__, save_json, split_generated  # noqa: E402
 from refs import (Ref, crossref_refs, list_quality, looks_glued,  # noqa: E402
                   match_refs, read_library, text_refs)
 
@@ -665,9 +665,24 @@ def extract_sha(raw: str) -> str:
     corrected in Zotero, say) changes the file without moving a single page
     marker, and marking 1,048 files stale for that would train the reader to
     ignore the report.
+
+    **Until 0.54.0 it did not do what that paragraph says.** It split on `---`
+    and kept everything after the front matter -- which includes the heading
+    and the generated closing sentence, both of them boilerplate this tool
+    writes rather than anything the paper said. So the exemption the docstring
+    promised applied to the front matter and stopped one line short of the
+    thing most likely to change: the wording. It surfaced when 0.52.0 renamed a
+    retired backend out of that sentence and correcting the 2,857 frozen copies
+    would have marked all 2,697 page maps stale, in the report whose whole job
+    is to catch real drift.
+
+    `split_generated` draws the line where `text_document` actually draws it.
+    Every stored hash was restamped once, by `reheader.py`, and only for files
+    proved unchanged under the old definition first -- a hash that moved for a
+    real reason stayed moved.
     """
-    body = raw.split("---", 2)[-1] if raw.startswith("---") else raw
-    return hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:16]
+    return hashlib.sha256(
+        split_generated(raw)[1].encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def stale_report(out: Path) -> tuple[list, list, list, int, list]:

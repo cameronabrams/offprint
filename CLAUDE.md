@@ -187,6 +187,15 @@ left to connect the two.
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
 `zotero_push.py`, `zotero_delete.py` and
 `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
+`reheader.py` is a **one-shot migration with a defined end**: it brings the
+generated preamble of old extracts up to current wording without re-reading a
+single PDF, because the refresh's skip-unchanged rule freezes boilerplate at
+whatever version wrote it. It writes only inside `text/` and `citations/`,
+never touches a body, and needs no account. When every extract has been
+rewritten once it has no work left and should be deleted, the way the
+`~/Sync/mendeley` fallback was — a migration that outlives its migration
+becomes an accommodation nobody can safely remove.
+
 `identify.py`, `fromdoi.py` and `zotero.py` are modules, not CLIs: the two
 halves of filing a paper, and the read-only Zotero client. `finding.py --replay` re-checks every record in `findings/` against its extract
 and writes nothing. `finding.py`, `pdbrefs.py` and `whatbreaks.py`
@@ -315,10 +324,11 @@ The expunge of 2026-11-13 was total in the code and the prose. What is left is
 repo is still making. Do not "finish the job" on any of them without doing the
 migration that goes with it.
 
-**Three of the four are deliberate. The fourth is a miss**, found by `library`
-on 2026-12-01 and listed last. The section used to say three and to call all of
-them intentional, which made a gap read as a decision; that is the error the
-fourth entry is really about.
+**Three of the four are deliberate. The fourth was a miss**, found by `library`
+on 2026-12-01, listed last, and closed the same day. The section used to say
+three and to call all of them intentional, which made a gap read as a decision;
+that is the error the fourth entry is really about, and it is kept after the
+repair for that reason rather than for the repair.
 
 - **`KNOWN_BACKENDS` and `LEGACY_BACKEND` in `mirror.py`.** `citekeys.json`
   holds 2,739 `mendeley:` entries and `state.json` 2,745, in Cameron's live
@@ -354,10 +364,21 @@ fourth entry is really about.
   footer is written — so the sentence is frozen for every paper nobody re-reads,
   which is nearly all of them. No ordinary refresh will ever move it.
 
-  `--reassess` over the library is the route, and it is **Cameron's call**: it
-  re-reads 2,857 attachments to change one line of boilerplate. Recorded here
-  rather than quietly fixed because the claim was made out loud and was wrong,
-  and because the standing list above said three when the true answer was four.
+  **Closed on 2026-12-01 by `reheader.py`, and `--reassess` was the wrong
+  tool.** That re-reads every attachment under current extraction rules, which
+  have moved a great deal since most of these were written, so it would have
+  rewritten BODIES to correct a sentence: hours of network, text that
+  `findings/` quotes verify against changed underneath them, and page maps
+  invalidated for real. `reheader.py` rewrites the generated preamble only,
+  proves the body byte-identical per file, and touches no network at all.
+
+  What remains, permanently, is three bodies that name the retired backend
+  because the papers themselves do: a surname in `Freed1998Hiv`'s reference
+  list, a live data-repository DOI in `Huang2022Effect`'s availability
+  statement, and `Themendeleysupportteam2011Getting`, which is that product's
+  own user manual filed as a paper. **Content is never rewritten to make a grep
+  come back clean**, and a sweep that reported those three as remaining work
+  would be the same error as a count that does not say what it is a count of.
 
 Two of the first three end the same way the `~/Sync/mendeley` fallback did — as a
 deletion once nothing is left on the old name, not as a permanent accommodation.
