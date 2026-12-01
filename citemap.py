@@ -677,7 +677,9 @@ def extract_sha(raw: str) -> str:
     is to catch real drift.
 
     `split_generated` draws the line where `text_document` actually draws it.
-    Every stored hash was restamped once, by `reheader.py`, and only for files
+    Every stored hash was restamped once, on 2026-12-01, by `reheader.py` --
+    a migration deleted the same day it ran, recoverable with
+    `git show v0.54.1:reheader.py` -- and only for files
     proved unchanged under the old definition first -- a hash that moved for a
     real reason stayed moved.
     """

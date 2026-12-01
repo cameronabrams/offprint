@@ -4328,6 +4328,51 @@ Verified before release on a copy of the live mirror rather than on fixtures:
 2,857 files, 0 bodies changed, 0 line endings changed, 2,695 stamps updated and
 2 correctly left stale.
 
+### The sweep ran, and the migration deleted itself — 0.55.0
+
+2026-12-01, same day as 0.54.0. Cameron: *"run footer sweep"*.
+
+**It ran against the live mirror and it did what it claimed.** 2,857 extracts
+rewritten, 0 refused, 2,695 stamps updated, 2 left stale on purpose. Verified
+against a copy taken immediately beforehand: **0 bodies changed, 0 line endings
+changed**, 0 extracts left carrying the retired name in boilerplate, 0 dead
+`mendeley_id:` fields. `library` then verified it independently and separately
+from my numbers — `Piepenbrink2009Methods-2` intact at 382 CRLF lines with CR
+count equal to LF count, `finding.py --replay` reporting nothing live, and
+`citemap --stale` clean. The 16 quote drifts it found are the known pre-0.50.0
+ligature and dash condition and none were caused by the sweep.
+
+**Then `library` ran it a second time, which nobody would do except to check,
+and it lied.** With the sweep already done it reported all 2,697 `citations/`
+files as *"ALREADY stale before this run and are not restamped"* — a sentence
+engineered to stop the reader, attached to a library in which every stamp was
+correct. The cause is the guard outliving its premise: pass 2 compares the
+stored stamp against `legacy_extract_sha()` of the current text, and after the
+sweep the stored stamp is a **new**-definition hash while the text is swept
+text, so the comparison can never match again. The guard was right on the first
+pass and structurally wrong on every pass after it.
+
+That is this repo's standing failure shape — a message asserting a cause its
+test did not check — and it appeared **inside the script written to prevent a
+false-staleness alarm**. The lesson is narrower than the shape, though:
+**a migration is at its most dangerous once it has succeeded.** Its guards are
+still armed and their premises have quietly stopped being true, and the only
+run that exposes that is the redundant one.
+
+**So it was deleted rather than fixed**, which is what its own docstring said to
+do when every extract had been rewritten once — and its final dry run said so
+itself: `0 to rewrite, 2857 already current`. Fixing pass 2 would have bought a
+correct report for a script with no remaining work and two substitution patterns
+that now match nothing. `git show v0.54.1:reheader.py` has it if another sweep
+is ever wanted. What stays is the part that was never migration-specific:
+`split_generated`, now load-bearing for `citemap.extract_sha` and tested on both
+closing forms, CRLF, and the no-closing-line fallback.
+
+Same ending as the `~/Sync/mendeley` path fallback and the credential-directory
+migration before it: **a deletion, not a permanent accommodation.** Third time
+that pattern has closed cleanly in this file, and the first where the thing being
+deleted had started misreporting before anyone got round to it.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

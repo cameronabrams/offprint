@@ -187,14 +187,24 @@ left to connect the two.
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
 `zotero_push.py`, `zotero_delete.py` and
 `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
-`reheader.py` is a **one-shot migration with a defined end**: it brings the
-generated preamble of old extracts up to current wording without re-reading a
-single PDF, because the refresh's skip-unchanged rule freezes boilerplate at
-whatever version wrote it. It writes only inside `text/` and `citations/`,
-never touches a body, and needs no account. When every extract has been
-rewritten once it has no work left and should be deleted, the way the
-`~/Sync/mendeley` fallback was — a migration that outlives its migration
-becomes an accommodation nobody can safely remove.
+**`reheader.py` existed for one afternoon and is deliberately gone.** It swept
+the 2,857 extracts whose generated preamble had frozen under a retired
+backend's name, on 2026-12-01, and was deleted the same day under its own
+stated end condition: a migration that outlives its migration becomes an
+accommodation nobody can safely remove. `git show v0.54.1:reheader.py` has it
+if another boilerplate sweep is ever needed; what survives in the tree is the
+part that was never migration-specific, `split_generated`, now load-bearing for
+`citemap.extract_sha`.
+
+**It also earned its deletion on the way out.** Run a second time, after its
+own sweep, it reported all 2,697 `citations/` files as "ALREADY stale and not
+restamped" — because its guard compared the stored stamp, by then written under
+the new definition, against the *old* definition of the swept text. The stamps
+were correct and the report was alarming, which is this file's standing failure
+shape appearing inside the very script written to prevent a false-staleness
+alarm. `library` found it on the second pass, which is a pass nobody would run
+except to check. **A migration is at its most dangerous once it has succeeded**,
+because its guards are still armed and their premises are no longer true.
 
 `identify.py`, `fromdoi.py` and `zotero.py` are modules, not CLIs: the two
 halves of filing a paper, and the read-only Zotero client. `finding.py --replay` re-checks every record in `findings/` against its extract
@@ -369,8 +379,10 @@ repair for that reason rather than for the repair.
   have moved a great deal since most of these were written, so it would have
   rewritten BODIES to correct a sentence: hours of network, text that
   `findings/` quotes verify against changed underneath them, and page maps
-  invalidated for real. `reheader.py` rewrites the generated preamble only,
-  proves the body byte-identical per file, and touches no network at all.
+  invalidated for real. `reheader.py` rewrote the generated preamble only,
+  proved the body byte-identical per file, and touched no network at all. It
+  ran once, was verified against a before-copy and independently by `library`,
+  and was deleted the same day — see the entry-points section above.
 
   What remains, permanently, is three bodies that name the retired backend
   because the papers themselves do: a surname in `Freed1998Hiv`'s reference

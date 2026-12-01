@@ -601,8 +601,7 @@ def main():
     check("read by OCR: 1" in h_rep and "## Read by OCR" in h_rep,
           "report still counts and lists OCR'd papers after a refresh that read nothing")
 
-    print("\ngenerated boilerplate is not the paper (reheader.py)")
-    import reheader as rh
+    print("\ngenerated boilerplate is not the paper")
     import citemap as _cm
 
     doc0 = {"id": "d1", "title": "A Paper", "year": 2020, "source": "J",
@@ -616,7 +615,9 @@ def main():
           "and everything this tool generated, closing sentence included")
     check("<!-- p. 1 -->" not in gen, "the page markers are the paper's, not ours")
 
-    # The hash must stop moving for boilerplate, which is the whole repair.
+    # The hash must not move for boilerplate. 2,857 extracts were swept on
+    # 2026-12-01 to correct a frozen closing sentence, and under the old
+    # definition that would have marked all 2,697 page maps stale.
     wordy = cur.replace("check the PDF itself before quoting either.",
                         "consult the rendered page first.")
     check(_cm.extract_sha(cur) == _cm.extract_sha(wordy),
@@ -626,42 +627,16 @@ def main():
     check(_cm.extract_sha(cur) != _cm.extract_sha(moved),
           "but still moves when the extracted text does, which is its whole job")
 
-    # An extract frozen under the retired backend's wording, CRLF and all --
-    # Piepenbrink2009Methods-2 is real and is the only one of its kind.
-    old = ("---\ncitekey: K\ntitle: \"A Paper\"\nmendeley_id: abc-123\n---\n"
-           "\n# A Paper\n\n*Extracted text. Cite as `K`; page markers below are "
-           "the PDF's own pagination. Equations and table structure do not "
-           "survive extraction \u2014 check the PDF in Mendeley before quoting "
-           "either.*\n" + body0)
-    fixed, changed = rh.migrate(old)
-    check(set(changed) == {"closing sentence", "mendeley_id field"},
-          "both migrations fire on the oldest shape of extract")
-    check("Mendeley" not in fixed and "mendeley_id" not in fixed,
-          "and the retired backend is gone from what it generated")
-    check(mm.split_generated(fixed)[1] == mm.split_generated(old)[1],
-          "while the extracted body is byte-identical")
-    check(rh.verify(old, fixed, changed) == "", "the rewrite verifies")
-
-    crlf = old.replace("\n", "\r\n")
-    cfixed, cchanged = rh.migrate(crlf)
-    check("\r\n" in cfixed and "\n\n" not in cfixed.replace("\r\n", ""),
-          "a CRLF extract stays CRLF: rewriting it as LF would change every line")
-    check(rh.verify(crlf, cfixed, cchanged) == "", "and it verifies too")
-
-    # A body that happens to contain the old sentence is OUT OF REACH, not
-    # merely unmatched -- Freed1998Hiv cites a person called Mendeleyev and
-    # Huang2022Effect's data statement names Mendeley Data with a live DOI.
-    trap = mm.text_document(doc0, "K", "<!-- p. 1 -->\n\nRice, Mendeleyev, J., "
-                            "and Kun, E. (1993). See Mendeley Data, "
-                            "doi: 10.17632/x. check the PDF in Mendeley before "
-                            "quoting either.\n", 2, 900)
-    tfixed, tchanged = rh.migrate(trap)
-    check(mm.split_generated(tfixed)[1] == mm.split_generated(trap)[1],
-          "a body naming the retired backend is untouched: it is the paper's words")
-    check("Mendeleyev" in tfixed and "Mendeley Data" in tfixed,
-          "a surname and a data repository survive, because they are content")
-
-    check(rh.migrate(cur) == (cur, []), "an already-current extract is left alone")
+    # The 2025 wording and CRLF endings, both of which the sweep had to handle:
+    # Piepenbrink2009Methods-2 was the only file carrying either.
+    old_shape = ("---\ncitekey: K\ntitle: \"A Paper\"\n---\n"
+                 "\n# A Paper\n\n*Extracted text. Cite as `K`; page markers below "
+                 "are the PDF's own pagination.*\n" + body0)
+    check(mm.split_generated(old_shape)[1] == body0,
+          "the older closing form is recognized too: an inverse has to know every "
+          "form its forward direction ever emitted")
+    check(mm.split_generated(old_shape.replace("\n", "\r\n"))[1].replace("\r\n", "\n")
+          == body0, "and CRLF files split at the same place")
 
     # No closing line at all: degrade to the pre-0.54.0 rule rather than to
     # hashing the whole file, or the front-matter exemption -- the OTHER promise
@@ -672,20 +647,6 @@ def main():
           "a file with no closing line falls back to the old split, byte for byte")
     check(_cm.extract_sha(bare_a) == _cm.extract_sha(bare_b),
           "so a front-matter-only rewrite still does not move its hash")
-    check(rh.migrate(bare_a) == (bare_a, []),
-          "and reheader declines to rewrite what it cannot locate a preamble in")
-
-    # The guard that matters most: a stamp that had ALREADY drifted is drifting
-    # for a reason this migration did not cause, and restamping it would erase
-    # the one signal the stamp exists to carry.
-    check(rh.legacy_extract_sha(old) != rh.legacy_extract_sha(fixed),
-          "under the OLD definition the boilerplate fix moves the hash, which is "
-          "why all 2,697 page maps would have read stale")
-    check(rh.new_extract_sha(old) == rh.new_extract_sha(fixed),
-          "and under the new one it does not")
-    check(rh.new_extract_sha(cur) == _cm.extract_sha(cur),
-          "reheader's copy of the definition agrees with citemap's, which is the "
-          "only thing keeping a frozen migration honest about a live rule")
 
     print("\nPDFs this machine keeps and Zotero does not")
     import get_pdf as _gp
