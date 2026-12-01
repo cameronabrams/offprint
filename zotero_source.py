@@ -941,11 +941,18 @@ class Phases:
 
 
 def stale_state_entries(files_by_doc: dict, state: dict, backend: str,
-                        store_present: bool = True) -> list:
+                        store_present: bool) -> list:
     """State entries for attachments the library no longer lists.
 
     **`store_present` is about WHICH MACHINE is asking, and leaving it out was
-    a bug for the length of 0.53.0.** A `store-` entry names an attachment this
+    a bug for the length of 0.53.0.** It is REQUIRED, with no default, for the
+    same reason `qualify` and `assign_citekeys` lost theirs in 0.52.0: the
+    useful default here is `True`, which is the pruning direction, so a caller
+    who forgot it would silently rebuild the defect this parameter exists to
+    stop, and one call site would be all that stood between the library and a
+    laptop deleting state for every locally held paper. A parameter that must
+    be named cannot be defaulted wrongly, and that is stronger than any amount
+    of threading it carefully. `library` asked for this. A `store-` entry names an attachment this
     fleet holds on one machine's disk, and `store_attachments` synthesizes a row
     for it only where that disk is. So on every machine except the one holding
     the store, no row is synthesized, the entry is absent from `listed`, and

@@ -259,6 +259,12 @@ the machine that was right. It takes `store_present` now and **abstains** when
 there is no store, saying what it abstained from rather than staying quiet. A
 present-but-empty store still prunes: that is the real "the files left" case.
 
+**`store_present` is required and has no default**, which is 0.52.0's rule
+applied to a parameter written after it. The useful default would be `True` —
+the pruning direction — so a caller who omitted it would rebuild this defect in
+silence with one call site standing between the library and a laptop deleting
+state for every locally held paper. A test asserts the omission raises.
+
 Same shape as the `get_pdf.py` cache fallback — *a decision about where data
 lives, armed by whether a directory exists on the machine that happens to be
 running* — and `library` caught both. The test was the other half of it: it

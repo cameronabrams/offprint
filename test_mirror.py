@@ -681,7 +681,8 @@ def main():
     check(mm.local_id(qualified, "zotero") == "store-d1",
           "and local_id resolves it, which is what keeps --prune-state able to see it")
     listed_now = zs.stale_state_entries({"d1": rows["d1"]},
-                                        {"files": {qualified: {"status": "ok"}}}, "zotero")
+                                        {"files": {qualified: {"status": "ok"}}}, "zotero",
+                                        store_present=True)
     check(listed_now == [],
           "while the file is in the store its state entry is NOT stale")
     # **An empty files_by_doc has two causes and they must not be tested as
@@ -702,6 +703,14 @@ def main():
     check(listed_elsewhere == [],
           "but a machine with NO store abstains rather than calling them stale: "
           "the file has not left anything, this is just not the machine holding it")
+    try:
+        zs.stale_state_entries({}, gone, "zotero")
+        check(False, "stale_state_entries refuses to assume which machine is asking")
+    except TypeError:
+        # The useful default would be True, which is the PRUNING direction, so a
+        # caller who forgot it would silently rebuild 0.53.0's defect. Same
+        # reasoning that removed qualify()'s default in 0.52.0.
+        check(True, "stale_state_entries refuses to assume which machine is asking")
     check(zs.unjudged_store_entries(gone, "zotero") == [qualified],
           "and says what it abstained from, so silence is not read as a passed check")
     # The abstention is narrow: a genuine Zotero orphan is still reported from
@@ -4305,19 +4314,19 @@ def main():
                           "zotero:gone1": {"status": "failed"},
                           "zotero:gone2": {"status": "ok"},
                           "mendeley:old1": {"status": "ok"}}}
-    st_list = zs.stale_state_entries(live_files, st_stale, "zotero")
+    st_list = zs.stale_state_entries(live_files, st_stale, "zotero", store_present=True)
     check(sorted(st_list) == ["zotero:gone1", "zotero:gone2"],
           f"an entry whose attachment is not listed is stale ({st_list})")
     check("mendeley:old1" not in st_list,
           "and the OTHER backend's entries are never stale by this test -- they "
           "are the frozen legacy half of the map and nothing lists them")
-    check(zs.stale_state_entries(live_files, {}, "zotero") == [],
+    check(zs.stale_state_entries(live_files, {}, "zotero", store_present=True) == [],
           "an empty state has nothing stale in it")
 
     # The dangerous coupling: this is computed against THIS RUN's listing. A
     # listing that came back empty would mark every entry stale, and pruning on
     # that would cost a full re-extraction of a library that is perfectly fine.
-    everything = zs.stale_state_entries({}, st_stale, "zotero")
+    everything = zs.stale_state_entries({}, st_stale, "zotero", store_present=True)
     check(len(everything) == 4,
           f"an empty listing marks EVERY zotero entry stale ({len(everything)}) "
           "-- which is why --prune-state refuses to act on one")
