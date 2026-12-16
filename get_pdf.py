@@ -210,14 +210,25 @@ def split_attachment(key: str) -> tuple[str, int]:
 
 
 def choose_attachment(pdfs: list, out: Path, key: str, nth: int) -> tuple[dict | None, str]:
-    """Which of a document's PDFs is the one `key` names. Returns (file, why).
+    """Which of a document's PDFs is the one `key` names, BY POSITION ONLY.
 
-    Order is the fallback, not the rule. The refresh numbers attachments from a
-    bulk /files listing while this script asks /files?document_id=, and nothing
-    promises the two agree; serving the wrong one is precisely the failure this
-    is here to fix. So when the mirror's extract records a page count, prefer the
-    attachment that MATCHES it, and fall back to position only when that cannot
-    decide.
+    Position is a guess, and this function cannot do better than guess. The
+    refresh numbers attachments from a bulk /files listing while this script
+    asks /files?document_id=, and nothing promises the two agree.
+
+    **This docstring used to claim it preferred the attachment whose page count
+    matched the extract, and the body never did that** -- it has always been the
+    one `return pdfs[nth - 1]` below. `library` hit the consequence on
+    2026-12-16: `get_pdf.py Kim2018Insight-2` served the 9-page main article
+    instead of the 6-page supplement. A function promising the very check that
+    would have caught the bug it was written for is this repo's standing
+    failure shape, in the worst place for it -- the page a reader opens to find
+    out whether the choice can be trusted.
+
+    The promise is now kept where it is actually possible to keep it. A page
+    count needs the BYTES, and the listing carries none, so the resolution
+    happens after a download: see `pages_match_elsewhere`. What is left here is
+    the guess, and it says so.
     """
     if not pdfs:
         return None, "no PDF attached"
@@ -225,7 +236,8 @@ def choose_attachment(pdfs: list, out: Path, key: str, nth: int) -> tuple[dict |
         return None, f"has only {len(pdfs)} PDF attachment(s), so there is no -{nth}"
     # The listing carries no page count, so position is all there is to go on
     # here. It is CHECKED after the download, against the extract's own markers,
-    # which is the only point at which the two can actually be compared.
+    # and REPAIRED there too -- which is the only point at which the two can
+    # actually be compared.
     return pdfs[nth - 1], f"attachment {nth} of {len(pdfs)}"
 
 
@@ -456,6 +468,67 @@ def cache_is_the_right_paper(target: Path, out: Path, key: str) -> bool:
     return have == want
 
 
+def pdf_pages(data: bytes) -> int:
+    """How many pages these bytes have, or 0 if that cannot be determined.
+
+    Reads from memory rather than a temp file, so a candidate that turns out to
+    be the wrong document never touches the cache under any name.
+
+    0 means UNKNOWN, not zero pages -- no pymupdf, or bytes that are not a PDF.
+    Every caller has to treat it as "cannot tell" and fall back, the same way
+    `cache_is_the_right_paper` passes what it cannot verify.
+    """
+    try:
+        import pymupdf
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            return doc.page_count
+    except Exception:
+        return 0
+
+
+def pages_match_elsewhere(z, pdfs: list, chosen: dict, want: int) -> tuple[bytes, str]:
+    """The attachment whose page count matches the extract, when position missed.
+
+    Returns (bytes, attachment id), or (b"", "") when nothing matches.
+
+    This is the repair for the hazard `choose_attachment` names and cannot act
+    on. When the positional guess comes back with the wrong page count, the tool
+    already knows two things it was not using: how many pages the extract wants,
+    and that the record has other attachments. Downloading those and serving the
+    one that fits is strictly better than serving a document known to be wrong.
+
+    **"Served anyway" was the old behavior and it was the wrong trade.** The
+    warning was correct and well worded, and `library` did heed it -- but a
+    warning in a long run is easy to lose, and it left a file in the cache under
+    the name of the document it is not. A tool that can tell the reader it has
+    the wrong paper can usually just fetch the right one.
+
+    Cost is bounded and only paid on a mismatch: at most one extra download per
+    other attachment on that one record, and it stops at the first match. A
+    record with one attachment can never reach here, because position cannot be
+    wrong when there is nothing else to be.
+
+    No match is not a failure of this function. It means the extract and every
+    attachment disagree -- the attachment was replaced, or the extract is stale
+    -- and the caller falls back to the positional guess with the warning it
+    would have printed anyway. Serving the guess is still the honest default:
+    being unable to identify the right file is not a reason to withhold the
+    only one asked for.
+    """
+    for cand in pdfs:
+        if cand["id"] == chosen["id"]:
+            continue
+        try:
+            r = z.session.get(f"{z.base}/items/{cand['id']}/file", timeout=180)
+        except Exception:
+            continue                      # a candidate that will not download
+        if not r.ok:                      # tells us nothing about the others
+            continue
+        if want and pdf_pages(r.content) == want:
+            return r.content, cand["id"]
+    return b"", ""
+
+
 def doi_filed(out: Path, dest: Path, key: str) -> Path | None:
     """A PDF that inbox.py filed before this reference had a citation key.
 
@@ -665,18 +738,36 @@ def main() -> int:
             print(f"! {key}: download failed ({resp.status_code})")
             status = 1
             continue
-        target.write_bytes(resp.content)
-        # The same check a cache hit gets. A fresh download deserves it more: if
-        # the attachment order here differs from the order the refresh numbered
-        # them in, this is the only thing standing between a reader and the wrong
-        # document under the right name.
-        if not cache_is_the_right_paper(target, out, key):
-            want = extract_pages(out, key)
-            print(f"! {key}: the downloaded PDF does not have the {want} pages "
-                  f"{key} is recorded as having. Served anyway, but do not quote "
-                  f"from it until you have checked which document it is.",
-                  file=sys.stderr)
-            status = 1
+        # The same check a cache hit gets, BEFORE anything is written. A fresh
+        # download deserves it more: if the attachment order here differs from
+        # the order the refresh numbered them in, this is the only thing
+        # standing between a reader and the wrong document under the right name.
+        #
+        # Checked on the bytes rather than on `target`, so a wrong document is
+        # never written to the cache under this key's name even briefly.
+        data = resp.content
+        want = extract_pages(out, key)
+        have = pdf_pages(data)
+        if want and have and have != want:
+            better, cand_id = pages_match_elsewhere(z, pdfs, chosen, want)
+            if better:
+                data = better
+                print(f"({key}: attachment {nth} has {have} pages, not the {want} "
+                      f"the extract records; served attachment {cand_id} instead, "
+                      f"which matches. The /files?document_id= order disagrees "
+                      f"with the refresh's numbering on this record.)",
+                      file=sys.stderr)
+            else:
+                # Unchanged from before, and still right: no attachment on this
+                # record has the pages the extract wants, so there is nothing
+                # better to serve and the reader is told exactly that.
+                print(f"! {key}: the downloaded PDF does not have the {want} pages "
+                      f"{key} is recorded as having, and no other attachment on "
+                      f"this record does either. Served anyway, but do not quote "
+                      f"from it until you have checked which document it is.",
+                      file=sys.stderr)
+                status = 1
+        target.write_bytes(data)
         print(target)
         if args.open_after:
             open_locally(target)

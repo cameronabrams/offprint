@@ -262,6 +262,30 @@ def title_of(meta: dict) -> str:
 # are the template rather than anything about the article.
 ELSEVIER_DOWNLOAD = re.compile(r"1-s2\.0-S?[\dX-]{8,}(-main)?", re.I)
 
+# eLife's download name, `elife-83241-v2.pdf`, and its supplement forms. Added
+# 2026-12-16 from `library`'s report of a correct DOI extracted and then thrown
+# away by the name check. The article number is CAPTURED, and that is the point.
+#
+# This template fails for the OPPOSITE reason to Elsevier's, and so it gets the
+# opposite treatment. A PII shares no characters with the DOI and can never
+# match, so the only thing to do with it is to have no opinion. eLife's name
+# agrees with the DOI perfectly -- stem `elife-83241`, DOI suffix `eLife.83241`,
+# the same word and the same article number -- and the comparison still misses,
+# because the normalizer strips hyphens and keeps dots, so one side reads
+# `elife83241v2` and the other `elife.83241` and neither contains the other.
+#
+# So the guard refused a name that was RIGHT, and excluding the template
+# outright would be the wrong repair for that: it would throw away a real
+# agreement rather than see it, and `elife-83241-v2.pdf` carrying the text of
+# eLife 55555 would stop being a conflict. The name is checked against the DOI
+# instead, by the number both of them carry.
+#
+# The other tempting repair is to strip dots in the normalizer and let
+# containment find it. That is the general loosening `stem_conflict`'s
+# docstring refuses -- it would weaken the default for every unrecognized stem
+# in order to fix one publisher.
+ELIFE_DOWNLOAD = re.compile(r"^elife[-_](\d{4,6})\b", re.I)
+
 
 def stem_conflict(stem: str, doi: str) -> bool:
     """True when the file name looks like it names a DIFFERENT DOI than `doi`.
@@ -303,6 +327,11 @@ def stem_conflict(stem: str, doi: str) -> bool:
     # but cannot weaken the default.
     if ELSEVIER_DOWNLOAD.search(stem):
         return False
+    # eLife: the name carries the article number, so it can be CHECKED rather
+    # than excused. Conflict only when that number is absent from the DOI.
+    elife = ELIFE_DOWNLOAD.match(stem)
+    if elife:
+        return elife.group(1) not in re.sub(r"\D", "", doi)
     st = re.sub(r"[^a-z0-9.]", "", stem.lower())
     if len(st) < 6:
         return False

@@ -4,7 +4,7 @@
 # dependencies = ["requests>=2.31", "pymupdf>=1.24"]
 # ///
 """Offline tests for mirror.py -- pure functions + a stubbed API."""
-import copy, json, os, re, shutil, subprocess, sys, tempfile
+import copy, errno, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -1392,6 +1392,62 @@ def main():
     one_pager.write_bytes(pdf_bytes)      # the fixture PDF has 2 pages, not 14
     check(getpdf.cache_is_the_right_paper(one_pager, out, "Brenner1990Empirical-2") is False,
           "a served file with the wrong page count is refused for a -2 key too")
+
+    # The Kim shape, library 2026-12-16: `get_pdf.py Kim2018Insight-2` served
+    # the 9-page main article instead of the 6-page supplement, because the
+    # /files?document_id= order disagrees with the refresh's numbering. The
+    # guard caught it and the tool served it anyway. Now it looks for the right
+    # one -- which is what choose_attachment's docstring had been PROMISING
+    # while the body did nothing of the kind.
+    def _pdf_of(n):
+        import pymupdf
+        d = pymupdf.open()
+        for _ in range(n):
+            d.new_page()
+        b = d.tobytes()
+        d.close()
+        return b
+
+    six, nine = _pdf_of(6), _pdf_of(9)
+    check(getpdf.pdf_pages(six) == 6 and getpdf.pdf_pages(nine) == 9,
+          "pages are counted from bytes, so a wrong document never reaches the cache")
+    check(getpdf.pdf_pages(b"not a pdf at all") == 0,
+          "unreadable bytes count 0, which every caller must read as UNKNOWN")
+
+    class _Resp:
+        def __init__(self, content): self.ok, self.content = True, content
+
+    class _Sess:
+        def __init__(self, by_id): self.by_id, self.asked = by_id, []
+        def get(self, url, **kw):
+            aid = url.rsplit("/", 2)[-2]
+            self.asked.append(aid)
+            return _Resp(self.by_id[aid])
+
+    class _Z:
+        base = "https://api.example/users/0"
+        def __init__(self, by_id): self.session = _Sess(by_id)
+
+    kim = [{"id": "main", "mime_type": "application/pdf"},
+           {"id": "supp", "mime_type": "application/pdf"}]
+    z6 = _Z({"main": nine, "supp": six})
+    data, cand = getpdf.pages_match_elsewhere(z6, kim, kim[0], 6)
+    check(data == six and cand == "supp",
+          "a positional miss is repaired by the attachment whose page count matches")
+    check("main" not in z6.session.asked,
+          "and the candidate already downloaded is not fetched a second time")
+
+    z_no = _Z({"main": nine, "supp": six})
+    none_data, none_id = getpdf.pages_match_elsewhere(z_no, kim, kim[0], 42)
+    check(none_data == b"" and none_id == "",
+          "when no attachment has the pages the extract wants, it says so")
+    check(sorted(z_no.session.asked) == ["supp"],
+          "having tried every other candidate exactly once")
+    # An unknown want must not match something by accident: 0 means the extract
+    # records no page count, and then there is nothing to resolve against.
+    z_zero = _Z({"main": nine, "supp": six})
+    check(getpdf.pages_match_elsewhere(z_zero, kim, kim[0], 0) == (b"", ""),
+          "and a want of 0 (no markers in the extract) resolves nothing")
 
     print("\nattachment inventory: orphans and duplicates, without downloading")
 
@@ -3117,6 +3173,27 @@ def main():
     # tail -- leaves nothing in the stem to recognize either.
     check(_ib.stem_conflict("1-s2-0-notatemplate-12345", "10.1038/387527a0"),
           "a name that merely resembles the template is still judged")
+
+    # eLife, reported by library 2026-12-16: a correct DOI extracted and then
+    # discarded by the NAME check. It fails for the opposite reason to
+    # Elsevier's -- the name agrees with the DOI (`elife-83241` against suffix
+    # `eLife.83241`, same word, same article number) and the comparison still
+    # misses, because the normalizer strips hyphens and keeps dots.
+    check(not _ib.stem_conflict("elife-83241-v2", "10.7554/eLife.83241"),
+          "an eLife download name is not a conflict with its own DOI")
+    check(not _ib.stem_conflict("elife-83241-v2-supp1", "10.7554/eLife.83241"),
+          "nor is an eLife supplement name")
+    check(not _ib.stem_conflict("elife-09560", "10.7554/eLife.09560"),
+          "nor the bare five-digit form")
+
+    # BOTH DIRECTIONS, which is what library asked for by name. An exclusion
+    # that only ever accepts is not a test of the exclusion -- it is a test
+    # that the function can return False. The template must keep refusing a
+    # stem that names a DIFFERENT paper.
+    check(_ib.stem_conflict("elife-83241-v2", "10.7554/eLife.55555"),
+          "but an eLife name against ANOTHER eLife DOI is still a conflict")
+    check(_ib.stem_conflict("elifesciences-83241", "10.1038/387527a0"),
+          "and a near-miss of the eLife template is still judged")
 
     # A refusal must name the test that refused. "None matched the text on
     # page 1" was this function's summary for the whole loop, so a file whose
@@ -5021,6 +5098,46 @@ def main():
               "and a name collision is suffixed, never overwritten -- the "
               "second file is not evidence about the first")
     finally:
+        zi.filed_dir = _real_filed_dir
+
+    # A CROSS-FILESYSTEM move, library 2026-12-16. `Path.replace` is os.replace
+    # and cannot cross a filesystem boundary, so a paper named on the command
+    # line from a scratch directory on tmpfs -- the normal path for one an agent
+    # fetched rather than one Cameron saved into inbox/ -- failed to archive
+    # with [Errno 18]. It happened six times, and every occurrence was a
+    # frightening message attached to a run whose UPLOAD had succeeded.
+    #
+    # os.rename AND os.replace are made to fail the way a filesystem boundary
+    # makes them fail, because the alternative is a test that needs two
+    # filesystems and therefore does not run anywhere it matters.
+    #
+    # BOTH, and that is the whole regression. `Path.replace` calls os.replace;
+    # `shutil.move` calls os.rename and falls back to copy+unlink. Patching
+    # only os.rename would leave the defective version passing -- os.replace
+    # would quietly succeed, both files being on one filesystem here -- so the
+    # test would guard nothing and look exactly like one that did. Patching
+    # both means the old line fails this and the new one survives it.
+    _real_filed_dir, _real_rename, _real_replace = zi.filed_dir, os.rename, os.replace
+    try:
+        zi.filed_dir = lambda: ibx / "cache-xdev"
+        src = ibx / "inbox" / "fromtmpfs.pdf"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_bytes(b"%PDF-1.4 fetched into a scratch dir")
+
+        def _exdev(*a, **kw):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        os.rename = os.replace = _exdev
+        msg = zi.retire_filed(src, keep=False)
+        check(msg == "",
+              f"a cross-device move archives the file rather than reporting "
+              f"a failure on a run that worked ({msg!r})")
+        check((ibx / "cache-xdev" / "fromtmpfs.pdf").read_bytes()
+              == b"%PDF-1.4 fetched into a scratch dir",
+              "the bytes arrive intact at the destination")
+        check(not src.exists(),
+              "and the source leaves inbox/, so the queue actually drains")
+    finally:
+        os.rename, os.replace = _real_rename, _real_replace
         zi.filed_dir = _real_filed_dir
 
     # The closing line exists so a leftover reads as DELIBERATE. Reading the

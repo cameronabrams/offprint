@@ -4373,6 +4373,49 @@ migration before it: **a deletion, not a permanent accommodation.** Third time
 that pattern has closed cleanly in this file, and the first where the thing being
 deleted had started misreporting before anyone got round to it.
 
+### Three defects from a week of filing — 0.56.0
+
+`library` filed four against 0.55.0 on 2026-12-16, with reproductions, after a
+week in which nothing was blocked: 4 papers and 2 supplements filed cleanly,
+and the only wrong document served was caught by this tool's own page-count
+guard. Three were real and are fixed; the fourth was not ours.
+
+**`get_pdf.py` served a document it knew was wrong.** `Kim2018Insight-2`
+returned the 9-page main article instead of the 6-page supplement, because the
+`/files?document_id=` order disagrees with the refresh's numbering.
+`choose_attachment`'s docstring had promised to prefer the attachment whose
+page count matched the extract; its body had never done so. `pages_match_elsewhere`
+now downloads the other candidates after a positional miss and serves the one
+that fits, reading page counts from bytes so a wrong document never reaches the
+cache under the right name. Where none matches, the guess is still served with
+the warning. The reasoning is in `CLAUDE.md` under "A docstring that promises
+the check it does not make".
+
+**`zotero_inbox.py` could not archive across a filesystem.** `Path.replace` is
+`os.replace`; the normal path for an agent-fetched paper is a scratch directory
+on tmpfs, so six runs reported `[Errno 18]` after an upload that had already
+succeeded. `shutil.move` now falls back to copy+unlink.
+
+**An eLife download name was judged to disagree with its own DOI.**
+`elife-83241-v2.pdf` against `10.7554/eLife.83241` — the same word and the same
+article number, missed because the normalizer strips hyphens and keeps dots.
+Handled opposite to Elsevier's PII: eLife's name carries the article number, so
+it is **checked** against the DOI rather than excused, and a conflict with a
+different eLife DOI still refuses.
+
+**The fourth was ruled out rather than argued about.** A bare-UUID `.tmp` in
+`inbox/`, byte-identical to a PDF beside it. Nothing here writes one: both
+`.tmp` writers in this repo (`mirror.save_json`, `whatbreaks`) derive the
+temporary name from the destination, so neither can produce a bare UUID, and
+neither writes into `inbox/`.
+
+Worth recording about the tests rather than the fixes. The cross-device test
+patched `os.rename` only at first, which the **old** line would have passed —
+`Path.replace` calls `os.replace`, so on a one-filesystem machine the defect
+would have sailed through a test written to catch it. All three were then run
+against reverted source to confirm each fails there: a regression test nobody
+has watched fail is a claim, not a test.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

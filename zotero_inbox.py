@@ -78,6 +78,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import secrets
+import shutil
 import sys
 from pathlib import Path
 
@@ -313,8 +314,21 @@ def retire_filed(path: Path, keep: bool) -> str:
             n += 1
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        path.replace(dest)
-    except OSError as exc:          # a cross-device move, a read-only mount
+        # shutil.move, NOT Path.replace. `os.replace` cannot cross a filesystem
+        # boundary, and the normal path for an agent-fetched paper is exactly
+        # that: named on the command line from a scratch directory on tmpfs,
+        # archived to `~/.cache`. `library` hit `[Errno 18] Invalid cross-device
+        # link` six times before reporting it, every one of them on a run whose
+        # UPLOAD had succeeded -- so the only thing this defect produced was a
+        # frightening message attached to work that was done. shutil.move falls
+        # back to copy+unlink when the rename fails.
+        #
+        # The copy direction is the safe one if it is interrupted: the source
+        # stays in inbox/ and a partial file is left in filed/, so the paper is
+        # never the thing that goes missing. Still a move, so the docstring's
+        # "never deletes" holds -- nothing is removed that was not first placed.
+        shutil.move(str(path), str(dest))
+    except OSError as exc:          # a read-only mount, a full disk
         return f"could not move {path.name} out of inbox/: {exc}"
     return ""
 

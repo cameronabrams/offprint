@@ -652,7 +652,28 @@ with the DOI and so can never match.
 The case the guard exists for — `science.1116480` whose page 1 belongs to the
 preceding article — has an unrecognizable stem too, so a looser default trusts
 the text over the name exactly where that is wrong. Publisher templates are
-excluded one at a time instead. The list is Elsevier's, and that is all of it.
+handled one at a time instead. The list is Elsevier's and eLife's.
+
+**And the two are handled OPPOSITE ways, which is the useful part.** `library`
+reported the eLife case on 2026-12-16: a correct DOI extracted from the PDF and
+then thrown away, because `elife-83241-v2.pdf` was judged to disagree with
+`10.7554/eLife.83241`. It does not disagree — it is the same word and the same
+article number. The normalizer strips hyphens and keeps dots, so one side reads
+`elife83241v2` and the other `elife.83241`, and containment misses in both
+directions. **The guard refused a name that was right.**
+
+Elsevier's PII shares no characters with the DOI and can never match, so the
+only honest thing to do with it is to have no opinion. eLife's name *carries
+the article number*, so excusing the template would throw away a real
+agreement: `elife-83241-v2.pdf` holding the text of eLife 55555 would stop
+being a conflict, and that is exactly the case the guard is for. So eLife is
+**checked, not excluded** — conflict iff the captured number is absent from the
+DOI's digits. A test asserts both directions, because an exclusion that only
+ever accepts is a test that the function can return `False`.
+
+The other tempting repair is to strip dots in the normalizer and let
+containment find it. That is the general loosening the paragraph above refuses:
+it weakens the default for every unrecognized stem to fix one publisher.
 
 ## Decode on the way in, not only on the way out
 
@@ -997,6 +1018,43 @@ locators on all nine records checked. Attributing the whole diff to the newest
 change is the same error as reading `! N keys were MINTED` as a namespacing
 failure — a real quantity, read against the wrong cause.
 
+## A docstring that promises the check it does not make
+
+`choose_attachment` in `get_pdf.py` said, in its docstring, that it preferred
+the attachment whose page count matched the extract and fell back to position
+only when that could not decide. **The body was one line, `return pdfs[nth -
+1]`, and had never done any of it.** `library` hit the consequence on
+2026-12-16: `get_pdf.py Kim2018Insight-2` served the 9-page main article
+instead of the 6-page supplement, because the `/files?document_id=` order
+disagrees with the order the refresh numbered the attachments in — the hazard
+the same docstring names correctly in the sentence before.
+
+This is worse than a comment going stale, and worth separating from the
+standing-sentence family above. Those sentences were true when written and a
+new kind of file made them false. This one was **never true**, and it described
+the precise check that would have caught the bug it was sitting on top of, on
+the page a reader opens to find out whether the choice can be trusted.
+
+The promise is now kept where it can be: a page count needs the bytes, and the
+listing carries none, so `pages_match_elsewhere` downloads the other candidates
+after a positional miss and serves the one that fits. What stays in
+`choose_attachment` is the guess, and it now says so.
+
+**"Served anyway" was the wrong trade, and the warning being good is why it
+lasted.** The post-download guard fired, worded exactly right, and `library`
+did heed it — nothing was quoted from the wrong paper. But a warning in a long
+run is easy to lose, and it left a file in the cache under the name of the
+document it is not. A tool that can tell the reader it has the wrong paper can
+usually just fetch the right one. Where nothing matches, the guess is still
+served with the warning: being unable to identify the right file is not a
+reason to withhold the only one asked for.
+
+Two properties to keep. Page counts are read from **bytes**, never by writing a
+candidate to the cache first, so a wrong document never occupies the right
+name even briefly. And `pdf_pages` returns 0 for **unknown** — no pymupdf, or
+bytes that are not a PDF — which every caller must treat as "cannot tell" and
+fall back on, the way `cache_is_the_right_paper` passes what it cannot verify.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in
@@ -1019,6 +1077,23 @@ destination is the whole point. `<out>/pdf/` is no better than `inbox/`: it
 syncs too, and it is the refresh's archive namespace, so leaving files there
 that the refresh did not put there invites a later run to reason about them.
 The cache column in the table above exists for exactly this.
+
+**The move must cross filesystems, and for twenty-three days it could not.**
+`Path.replace` is `os.replace`, which cannot cross a filesystem boundary, so a
+paper named on the command line from a scratch directory on tmpfs — the normal
+path for one an agent fetched, rather than one Cameron saved into `inbox/` —
+failed to archive with `[Errno 18] Invalid cross-device link`. `shutil.move`
+falls back to copy+unlink; the interrupted case leaves the source in `inbox/`
+and a partial file in `filed/`, so the paper is never the thing that goes
+missing.
+
+`library` reported it on 2026-12-16 after **six** occurrences, all benign, and
+benign is the point: the **upload had already succeeded** every time, so the
+whole defect was a frightening message attached to work that was done. The
+`except OSError` with `# a cross-device move` written beside it shows the case
+was foreseen and that reporting it was mistaken for handling it. A test patches
+`os.rename` *and* `os.replace`, because patching only the first leaves the
+defective line passing on a single-filesystem machine.
 
 And the run says what it LEFT, by name. `skipped: 2` on a clean run reads as
 two things that failed; a leftover is only obviously deliberate if the run
