@@ -441,7 +441,7 @@ def main():
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    body, pages, chars, content, _pf, note = mm.extract_pdf_text(pdf_bytes)
+    body, pages, chars, content, _pf, note, _sym = mm.extract_pdf_text(pdf_bytes)
     check(pages == 2, f"page count read ({pages})")
     check("<!-- p. 1 -->" in body and "<!-- p. 2 -->" in body, "page markers emitted")
     check("catalysis efficiency" in body, "hyphenation across a line break repaired")
@@ -449,7 +449,7 @@ def main():
 
     scan = pymupdf.open()
     scan.new_page()  # a page with no text layer, as a scan would be
-    empty_body, empty_pages, empty_chars, empty_content, _pf2, _ = mm.extract_pdf_text(scan.tobytes())
+    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _ = mm.extract_pdf_text(scan.tobytes())
     scan.close()
     check(empty_chars < mm.MIN_CHARS_PER_PAGE * max(empty_pages, 1),
           f"textless page falls under the scan threshold ({empty_chars} chars)")
@@ -463,7 +463,7 @@ def main():
     for _ in range(29):
         page = stamped.new_page()
         page.insert_text((72, 72), stamp, fontsize=9)
-    st_body, st_pages, st_chars, st_content, st_frac, _ = mm.extract_pdf_text(stamped.tobytes())
+    st_body, st_pages, st_chars, st_content, st_frac, _, _ = mm.extract_pdf_text(stamped.tobytes())
     stamped.close()
     check(st_chars >= mm.MIN_CHARS_PER_PAGE * st_pages,
           f"stamped scan clears the raw threshold, as the real one did ({st_chars})")
@@ -478,7 +478,7 @@ def main():
         page.insert_textbox(pymupdf.Rect(72, 90, 420, 700),
                             (f"Section {n} discusses the integrator in detail. " * 12),
                             fontsize=9)
-    r_body, r_pages, r_chars, r_content, r_frac, _ = mm.extract_pdf_text(real.tobytes())
+    r_body, r_pages, r_chars, r_content, r_frac, _, _ = mm.extract_pdf_text(real.tobytes())
     real.close()
     check(r_content > mm.MIN_CHARS_PER_PAGE * r_pages,
           f"paper with a running head stays readable ({r_content} content chars)")
@@ -508,19 +508,75 @@ def main():
     pymupdf.Page.get_text = soup_page_two
     try:
         good = "The fallback read this page properly and at length. " * 10
-        b1, p1, c1, k1, _f1, n1 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", good])
+        b1, p1, c1, k1, _f1, n1, _s1 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", good])
         check("fallback read this page" in b1 and ",   , ," not in b1,
               "a garbled page is replaced by the fallback's reading")
         check("re-read with pdftotext" in n1, f"repair is noted ({n1!r})")
-        b2, p2, c2, k2, _f2, n2 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: None)
+        b2, p2, c2, k2, _f2, n2, _s2 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: None)
         check("<!-- p. 2 -->" not in b2 and "<!-- p. 1 -->" in b2,
               "an unrepairable garbled page is dropped, marker and all")
         check("dropped" in n2, f"drop is noted ({n2!r})")
-        b3, *_, n3 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", soup])
+        b3, *_, n3, _s3 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", soup])
         check("<!-- p. 2 -->" not in b3 and "dropped" in n3,
               "a fallback that is garbled too does not rescue the page")
     finally:
         pymupdf.Page.get_text = orig_get
+
+    print("\nSymbol-font Greek is recovered, not silently deleted")
+    # library, 2026-12-17: text/Bellais2006Aslfm.md read "ligated the
+    # -carboxylate of D-Asp to the -amino group" -- grammatical, quotable, and
+    # missing the two letters that ARE the answer. ocr: false, no marker.
+    # PyMuPDF returns \x01/\x02 for a Symbol font it cannot map and
+    # strip_control deletes them.
+
+    # The pure function, both directions.
+    got, n, left = mm.recover_symbol_text("the ␤-carboxylate and ⑀-amino")
+    check(got == "the β-carboxylate and ε-amino" and n == 2 and left == [],
+          "the four corroborated codepoints become Greek")
+    real = "an α-helix packed against a β-sheet, μ = 0.5"
+    check(mm.recover_symbol_text(real) == (real, 0, []),
+          "and text that already holds real Greek is returned byte-identical")
+    _g, _n, left2 = mm.recover_symbol_text("␤-sheet and ␮-mol")
+    check(left2 == ["U+242E"],
+          "an unidentified codepoint is REPORTED, never guessed at or deleted")
+
+    # End to end, with the pdftotext reading injected the way the garble tests
+    # do. The PDF carries the raw control characters PyMuPDF actually emits.
+    sym = pymupdf.open()
+    sym.new_page().insert_text((72, 100),
+                               "ligated the \x01-carboxylate and the \x02-amino group")
+    sym_bytes = sym.tobytes(); sym.close()
+    tt_good = ["ligated the ␤-carboxylate and the ⑀-amino group"]
+    sb, _sp, _sc, _sk, _sf, snote, ssym = mm.extract_pdf_text(
+        sym_bytes, fallback=lambda d: tt_good)
+    check("β-carboxylate" in sb and "ε-amino" in sb,
+          "a Symbol-font page is re-read and its Greek restored end to end")
+    check("Symbol-font letter(s) recovered" in snote, f"and noted ({snote!r})")
+    check(ssym == "", "with no symbols: line when everything was identified")
+
+    tt_left = ["ligated the ␤-carboxylate and the ␮-amino group"]
+    *_r, lsym = mm.extract_pdf_text(sym_bytes, fallback=lambda d: tt_left)
+    check(lsym == "1 unidentified (U+242E)",
+          f"a leftover codepoint is named in the front-matter value ({lsym!r})")
+
+    *_r2, nsym = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
+    check("dropped" in nsym and "pdftotext unavailable" in nsym,
+          f"and with no pdftotext the loss is STATED rather than silent ({nsym!r})")
+
+    # The control direction: an ordinary page must not reach pdftotext at all.
+    asked = []
+    plain_body, *_pr, plain_sym = mm.extract_pdf_text(
+        pdf_bytes, fallback=lambda d: (asked.append(1), ["", ""])[1])
+    check(plain_sym == "" and not asked,
+          "a page with no control character is never re-read, and gets no line")
+
+    # The front-matter line is written ONLY on bad news. An always-present
+    # `symbols: ok` would be a claim about the 2,876 extracts nobody re-read.
+    d_sym = mm.text_document(DOCS[0], "K", "body", 1, 4, symbols="2 unidentified (U+242E)")
+    d_clean = mm.text_document(DOCS[0], "K", "body", 1, 4)
+    check("symbols: 2 unidentified (U+242E)" in d_sym, "the line appears when something was lost")
+    check("symbols:" not in d_clean,
+          "and is absent otherwise -- absent means NOT ASSESSED, never 'nothing was lost'")
 
     # Short documents are exempt: across one or two pages "repeated on most
     # pages" is meaningless, and a note should not be judged on it.
@@ -1392,6 +1448,57 @@ def main():
     one_pager.write_bytes(pdf_bytes)      # the fixture PDF has 2 pages, not 14
     check(getpdf.cache_is_the_right_paper(one_pager, out, "Brenner1990Empirical-2") is False,
           "a served file with the wrong page count is refused for a -2 key too")
+
+    # library, 2026-12-17: NO supporting information was reachable at all.
+    # `get_pdf.py Lee2024Optimization-2` returned the 9-page article byte for
+    # byte, and the same at another publisher. The extract had been naming its
+    # own attachment in the front matter since 2026-10-03 and nothing asked it.
+    (out / "text" / "Lee2024Optimization.md").write_text(
+        "---\ncitekey: Lee2024Optimization\npages: 9\nattachment: AUZ7A4SH\n---\n\n"
+        + "".join(f"<!-- p. {i} -->\n\nx\n" for i in range(1, 10)), encoding="utf-8")
+    # 137 pages, 136 markers: a page whose text layer yields nothing gets no
+    # marker. This is the SI shape and it is why the count must come from the
+    # front matter -- 37 extracts in the live library disagree this way.
+    (out / "text" / "Lee2024Optimization-2.md").write_text(
+        "---\ncitekey: Lee2024Optimization-2\npages: 137\nattachment: W97EPU62\n---\n\n"
+        + "".join(f"<!-- p. {i} -->\n\nx\n" for i in range(1, 137)), encoding="utf-8")
+
+    check(getpdf.extract_pages(out, "Lee2024Optimization-2") == 137,
+          "page count comes from the front matter, not from counting markers")
+    check(len(re.findall(r"<!-- p\. \d+ -->",
+                         (out / "text" / "Lee2024Optimization-2.md").read_text(encoding="utf-8"))) == 136,
+          "and the marker count really is the different number (136 vs 137)")
+    check(getpdf.extract_attachment(out, "Lee2024Optimization-2") == "W97EPU62",
+          "the extract names the attachment it was made from")
+
+    lee = [{"id": "AUZ7A4SH", "mime_type": "application/pdf"},
+           {"id": "W97EPU62", "mime_type": "application/pdf"}]
+    si, why_si = getpdf.choose_attachment(lee, out, "Lee2024Optimization-2", 2)
+    check(si and si["id"] == "W97EPU62" and "named by the extract" in why_si,
+          "the suffixed key resolves to the SI by recorded id, not by position")
+    # MUST NOT CHANGE: the fix must not merely swap which one is "first".
+    art, _w = getpdf.choose_attachment(lee, out, "Lee2024Optimization", 1)
+    check(art and art["id"] == "AUZ7A4SH",
+          "and the unsuffixed key still resolves to the article")
+    # Order in the listing is irrelevant once the extract has spoken, which is
+    # the entire point: the /files?document_id= order is what was wrong.
+    rev, _w2 = getpdf.choose_attachment(list(reversed(lee)), out, "Lee2024Optimization-2", 2)
+    check(rev and rev["id"] == "W97EPU62",
+          "even when the listing comes back in the opposite order")
+    # Single-attachment control: the suffix logic must not perturb an
+    # ordinary record.
+    solo = [{"id": "E32ZDCXG", "mime_type": "application/pdf"}]
+    (out / "text" / "Bellais2006Aslfm.md").write_text(
+        "---\ncitekey: Bellais2006Aslfm\npages: 9\nattachment: E32ZDCXG\n---\n\nx\n",
+        encoding="utf-8")
+    one, _w3 = getpdf.choose_attachment(solo, out, "Bellais2006Aslfm", 1)
+    check(one and one["id"] == "E32ZDCXG", "a one-attachment record is unchanged")
+    # A recorded id the record no longer lists is a THIRD situation, and the
+    # reason must be given rather than quietly falling back.
+    gone, why_gone = getpdf.choose_attachment(
+        [{"id": "NEWKEY01", "mime_type": "application/pdf"}], out, "Lee2024Optimization", 1)
+    check(gone and gone["id"] == "NEWKEY01" and "no longer lists" in why_gone,
+          "a recorded attachment the record has lost falls back to position AND says so")
 
     # The Kim shape, library 2026-12-16: `get_pdf.py Kim2018Insight-2` served
     # the 9-page main article instead of the 6-page supplement, because the

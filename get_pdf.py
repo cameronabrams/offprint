@@ -210,11 +210,26 @@ def split_attachment(key: str) -> tuple[str, int]:
 
 
 def choose_attachment(pdfs: list, out: Path, key: str, nth: int) -> tuple[dict | None, str]:
-    """Which of a document's PDFs is the one `key` names, BY POSITION ONLY.
+    """Which of a document's PDFs is the one `key` names.
 
-    Position is a guess, and this function cannot do better than guess. The
-    refresh numbers attachments from a bulk /files listing while this script
-    asks /files?document_id=, and nothing promises the two agree.
+    **The extract names its own attachment, so ask it first.** Position is a
+    guess; `attachment:` in the front matter is the refresh's own record of
+    which file it read, and matching on it is exact. Only when the extract does
+    not say -- or names something this listing does not contain -- does this
+    fall back to order.
+
+    `library`, 2026-12-17: `get_pdf.py Lee2024Optimization-2` returned the
+    9-page article rather than the 137-page supporting information, byte for
+    byte identical to the unsuffixed key, and the same on `Kern2014Lipid-2` at
+    another publisher. **No supporting information was reachable at all**,
+    while the folder's own rule is to read structures and tables off the
+    rendered page -- which is precisely what an SI holds. The ordering guess
+    was the whole cause, and the answer was sitting in the extract the caller
+    had already been given.
+
+    Position is still a guess when it is reached. The refresh numbers
+    attachments from a bulk /files listing while this script asks
+    /files?document_id=, and nothing promises the two agree.
 
     **This docstring used to claim it preferred the attachment whose page count
     matched the extract, and the body never did that** -- it has always been the
@@ -232,6 +247,18 @@ def choose_attachment(pdfs: list, out: Path, key: str, nth: int) -> tuple[dict |
     """
     if not pdfs:
         return None, "no PDF attached"
+    recorded = extract_attachment(out, key)
+    if recorded:
+        for f in pdfs:
+            if str(f.get("id")) == recorded:
+                return f, f"attachment {recorded}, named by the extract"
+        # Recorded and NOT in the listing. Worth saying rather than silently
+        # guessing: the attachment was replaced or removed since the extract
+        # was written, which is a different situation from never knowing.
+        if nth <= len(pdfs):
+            return (pdfs[nth - 1],
+                    f"attachment {nth} of {len(pdfs)} by position -- the extract "
+                    f"names {recorded}, which this record no longer lists")
     if nth > len(pdfs):
         return None, f"has only {len(pdfs)} PDF attachment(s), so there is no -{nth}"
     # The listing carries no page count, so position is all there is to go on
@@ -429,17 +456,60 @@ def attachment_inventory(files: list, out: Path, by_key: dict, keys: list) -> in
 def extract_pages(out: Path, key: str) -> int:
     """How many pages the mirror's own extract says this paper has, or 0.
 
-    The extract is written from the SAME attachment get_pdf serves, so its
-    `<!-- p. N -->` markers are a local, offline record of the page count. That
-    makes it the cheapest possible check on a cache hit, and it needs no network
-    and no credentials -- which matters, because serving a cached PDF without
-    authenticating is a deliberate property of this script.
+    Read from the front matter's `pages:`, which is the PDF's page count as the
+    refresh measured it. It needs no network and no credentials, which matters:
+    serving a cached PDF without authenticating is a deliberate property of
+    this script.
+
+    **Counting `<!-- p. N -->` markers is NOT the same number, and this used to
+    do that.** A page whose text layer yields nothing gets no marker, so the
+    marker count is a floor on the page count, not the page count. On this
+    library they disagree on 37 extracts -- `Lee2024Optimization-2` has 137
+    pages and 136 markers, `Kern2014Lipid-2` 19 and 17 -- and every one of
+    those is a supporting-information PDF, which is exactly the kind with a
+    full-page figure on it.
+
+    `library` reported the discrepancy as a cosmetic wrinkle in a warning's
+    wording. It was not cosmetic: `pages_match_elsewhere` compares this number
+    to a candidate's real page count with `==`, so on those 37 the right
+    attachment could never match, and a WRONG one that happened to equal the
+    marker count would have been preferred to it. A repair that cannot select
+    the correct file and can select an incorrect one is worse than no repair.
+
+    Markers remain the fallback for an extract with no `pages:` line. There are
+    none in this library -- all 2,876 carry it -- but the fallback costs one
+    branch and an extract from some older version is exactly the input that
+    would otherwise read as 0.
     """
     extract = out / "text" / f"{key}.md"
     if not extract.exists():
         return 0
-    return len(re.findall(r"<!-- p\. \d+ -->", extract.read_text(encoding="utf-8",
-                                                                errors="replace")))
+    raw = extract.read_text(encoding="utf-8", errors="replace")
+    front = raw.split("---", 2)[1] if raw.startswith("---") else ""
+    m = re.search(r"^pages: (\d+)\s*$", front, re.M)
+    if m:
+        return int(m.group(1))
+    return len(re.findall(r"<!-- p\. \d+ -->", raw))
+
+
+def extract_attachment(out: Path, key: str) -> str:
+    """WHICH attachment this extract was made from, or "" if it does not say.
+
+    This is the end of guessing by position. The refresh records the attachment
+    id in the extract's front matter -- it was added on 2026-10-03 because an
+    extract could not otherwise say whether it belonged under the stem it sat
+    at -- and that is a direct, local answer to the question `choose_attachment`
+    had been estimating from list order.
+
+    2,872 of this library's 2,876 extracts carry a non-empty one.
+    """
+    extract = out / "text" / f"{key}.md"
+    if not extract.exists():
+        return ""
+    raw = extract.read_text(encoding="utf-8", errors="replace")
+    front = raw.split("---", 2)[1] if raw.startswith("---") else ""
+    m = re.search(r"^attachment: (\S+)\s*$", front, re.M)
+    return m.group(1) if m else ""
 
 
 def cache_is_the_right_paper(target: Path, out: Path, key: str) -> bool:

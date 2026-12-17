@@ -4416,6 +4416,47 @@ would have sailed through a test written to catch it. All three were then run
 against reverted source to confirm each fails there: a regression test nobody
 has watched fail is a claim, not a test.
 
+### Silent deletion, unreachable SIs, and a repair that could not fire — 0.57.0
+
+Three from `library` on 2026-12-17, each with reproductions and both-direction
+fixtures. Two were found by them; the third was found while fixing the second
+and is a defect 0.56.0 introduced.
+
+**Greek letters were being deleted in silence.** Cadmus-typeset journals embed
+a Symbol font whose character map lands outside Greek; PyMuPDF returns a raw
+control code and `strip_control` removed it, so `Bellais2006Aslfm` read
+"ligated the -carboxylate of D-Asp to the -amino group" — grammatical,
+quotable, `ocr: false`, with the answer deleted. A page carrying a control
+character is now re-read with pdftotext and remapped. Keyed on pdftotext's
+output rather than the raw code, because the raw code is font-specific: `\x01`
+is a space, a degree sign, U+2423 and U+00DF in different files, and the table
+the report proposed would have turned degree signs into alphas. Four letters
+are mapped, each corroborated by the word that follows it across every
+affected PDF; four other codepoints occur and are deliberately left alone.
+
+**No supporting information was reachable.** `get_pdf.py <key>-2` returned the
+bytes of `<key>` for every suffixed key, because `choose_attachment` picked by
+position in a listing whose order nothing promises. The extract has recorded
+`attachment:` since 2026-10-03; it is now read. 2,872 of 2,876 carry one.
+
+**And 0.56.0's page-count repair could not fire on the records that needed
+it.** It compared marker count against real page count with `==`, and a page
+with no text layer yields no marker — so on the 37 extracts where those
+disagree, all of them supporting information, the right attachment could never
+match and a wrong one that equalled the marker count would have been preferred.
+`library` reported this as a cosmetic wrinkle in a warning's wording (136
+against a front matter 137). It was the load-bearing half.
+
+**`symbols:` is the first front-matter field written only on bad news.**
+Cameron chose that over a line on every extract: an always-present `symbols:
+ok` would assert a check that never ran on the 2,876 files nobody has re-read.
+Absent means NOT ASSESSED. Note that this is the opposite default from `pdf:`,
+and deliberately — there, absent-means-`zotero` fails toward "try the network";
+here, absent-meaning-clean would fail toward "this extract is verified".
+
+No re-extraction was run. Affected extracts are repaired whenever a refresh
+next reads them, which is Cameron's call and a separate decision.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

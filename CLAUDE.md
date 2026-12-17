@@ -618,6 +618,12 @@ Don't re-derive the order from the API, however stable its sort looks. The
 cost of being wrong is two papers' extracts swapping names, silently, under
 names other sessions already quote page numbers out of.
 
+**`get_pdf.py` was re-deriving it anyway, and that is now fixed** — it reads
+`attachment:` out of the extract instead. See "The extract names its own
+attachment" below. The rule in this section is about the refresh, which
+assigns the stems; the fetch path had no business guessing at an answer the
+refresh had already recorded.
+
 `--only` narrows the **extraction** and nothing else. `library.bib`, `index.md`
 and `folders.json` are still rebuilt whole, because they are regenerated from
 the full document and attachment maps — narrowing those maps would rewrite the
@@ -1054,6 +1060,99 @@ candidate to the cache first, so a wrong document never occupies the right
 name even briefly. And `pdf_pages` returns 0 for **unknown** — no pymupdf, or
 bytes that are not a PDF — which every caller must treat as "cannot tell" and
 fall back on, the way `cache_is_the_right_paper` passes what it cannot verify.
+
+**And 0.56.0 shipped with that repair unable to fire on the records that need
+it most.** It compared the extract's page count — then taken by counting
+`<!-- p. N -->` markers — against a candidate's real page count with `==`. A
+page whose text layer yields nothing gets no marker, so the marker count is a
+**floor** on the page count, not the page count. The two disagree on 37
+extracts in the live library, and every one is supporting information, which
+is exactly the kind of PDF with a full-page figure on it. So on those records
+the correct attachment could never match, and a wrong one that happened to
+equal the marker count would have been preferred to it — a repair that cannot
+select the right file and can select a wrong one.
+
+`library` reported the symptom as a cosmetic wrinkle: a warning saying 136
+where the front matter said 137. It was not cosmetic, and the lesson is the
+older one in this file — **two numbers that are nearly equal are still two
+different numbers**, and "off by something" is a reason to find out which,
+not to round. `extract_pages` now reads the front matter's `pages:`, which is
+the measured page count, with the marker count kept only as a fallback for an
+extract that has no such line. All 2,876 here have one.
+
+## The extract names its own attachment, so ask it
+
+`get_pdf.py <key>-2` returned the bytes of `<key>` for **every** suffixed key —
+so no supporting information in the library was reachable at all. `library`
+found it on 2026-12-17 when a formula discrepancy could only be settled by a
+printed SI page: `Lee2024Optimization-2` came back byte-identical to
+`Lee2024Optimization`, and `Kern2014Lipid-2` did the same at another publisher.
+
+The cause was that `choose_attachment` picked by **position** in the
+`/files?document_id=` listing, and the answer had been sitting in the extract
+since 2026-10-03: `attachment:` in the front matter is the refresh's own record
+of which file it read. 2,872 of 2,876 extracts carry a non-empty one. Matching
+on it is exact, and the listing's order stops mattering.
+
+This is the same shape as `order_by_recorded_stems`, one layer out: **when the
+mirror has already written down which attachment something came from, do not
+re-derive it from an API whose order nothing promises.** Position survives as
+the fallback for an extract that does not say, and a recorded id the record no
+longer lists is a *third* case — fall back, but name it, because an attachment
+that was replaced is not the same situation as one never recorded.
+
+It matters more than a fetch bug looks. The library's own rule is to read
+structures, tables and figures off the **rendered page** rather than the text
+layer, and supporting information is where those live. So the rule and the tool
+disagreed: ask for an SI page, render the main article, and nothing in the
+image says you got the wrong document.
+
+**The guard caught a bug it was not written for.** The page-count check fired
+on both records, which is the only reason anyone inspected the file instead of
+rendering page 46 of a 9-page PDF. That is the argument for keeping cheap
+post-hoc checks even once the thing they were written for is fixed.
+
+## A character that cannot be mapped is not a character that is not there
+
+PyMuPDF returns a raw control code for a Symbol font it cannot map, and
+`strip_control` deleted it as noise, so `text/Bellais2006Aslfm.md` read
+*"ligated the -carboxylate of D-Asp to the -amino group"* — grammatical,
+quotable, `ocr: false`, and missing the two letters that are the entire answer
+to which carboxyl forms the bond. `library` found it on 2026-12-17 while
+answering a chemistry question; it would have produced a wrong answer that read
+as a right one.
+
+**The remap is keyed on what pdftotext returns, not on the raw code, and that
+is the whole design.** The tempting reading — the one the report arrived with —
+is that there is a deterministic table from the code to the letter. There is
+not. Measured across this library's cached PDFs, the PyMuPDF code is
+**font-specific**: `\x01` stands for a space, a degree sign, U+2423, U+2424 and
+LATIN SMALL LETTER SHARP S in different files. Writing that table would have
+turned degree signs into alphas. What *is* consistent is pdftotext's
+ToUnicode-based output, so a page carrying a control character — never
+legitimate text, which is why `strip_control` exists — is re-read with
+pdftotext and remapped there.
+
+Four letters are mapped, each corroborated by evidence the codepoint itself
+does not supply: **the word that follows it**, across every affected PDF.
+U+2423 precedes *helix*, *atoms*, *carboxyl*, *subunits* (α); U+2424 *hairpin*,
+*lactam*, *aspartyl*, *sheet* (β); U+2425 *phosphate*, *carbon*, *imino* (γ);
+U+2440 *amino* (ε). U+242C, U+242E, U+243A and U+243E also occur and are **not**
+mapped: their following words are *and*, *mol*, *from*, which identify nothing.
+A guess there writes a wrong letter into the one artifact that outlives the PDF.
+
+**`symbols:` is written only when something could not be identified**, and that
+asymmetry is deliberate. An always-present `symbols: ok` would be a claim about
+the 2,876 extracts nobody has re-read, which is this file's standing-sentence
+trap in its purest form — a line asserting a check that never ran. Absent
+therefore means NOT ASSESSED, never "nothing was lost", and `docs/reading.md`
+says so to the reader who will actually meet it.
+
+Note which way the permissive default points here, because it is the opposite
+of `pdf:`. There, absent meaning `zotero` fails toward "try the network", which
+is safe. A loss flag defaulting to "clean" would fail toward "this extract is
+verified", which is the dangerous direction — so it does not get a default at
+all.
 
 ## An inbox that keeps what it has finished is not a queue
 

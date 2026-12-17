@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.56.0"
+__version__ = "0.57.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -1127,10 +1127,18 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
         pages = doc.page_count
         raw_pages = [page.get_text("text") or "" for page in doc]
 
+    # pdftotext is asked for at most once, by either repair below.
+    alt_cache: list = []
+
+    def alt_pages():
+        if not alt_cache:
+            alt_cache.append(fallback(data) if fallback else None)
+        return alt_cache[0]
+
     garbled = [i for i, raw in enumerate(raw_pages) if page_is_garbled(raw)]
     repaired = dropped = 0
     if garbled:
-        alt = fallback(data) if fallback else None
+        alt = alt_pages()
         for i in garbled:
             if alt is not None and i < len(alt) and alt[i].strip() \
                     and not page_is_garbled(alt[i]):
@@ -1139,6 +1147,24 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
             else:
                 raw_pages[i] = ""
                 dropped += 1
+
+    # SYMBOL-FONT PAGES. A control character in a text layer is never real
+    # text, so its presence is the signal that PyMuPDF could not map the font.
+    # Such a page is re-read with pdftotext and remapped; see SYMBOL_GREEK.
+    symbol_pages = [i for i, raw in enumerate(raw_pages) if CONTROL_CHARS.search(raw)]
+    recovered, unmapped, lost = 0, set(), 0
+    for i in symbol_pages:
+        alt = alt_pages()
+        if alt is not None and i < len(alt) and alt[i].strip():
+            fixed, n, left = recover_symbol_text(alt[i])
+            raw_pages[i] = fixed
+            recovered += n
+            unmapped.update(left)
+        else:
+            # No pdftotext, or it read nothing: the characters are about to be
+            # deleted by strip_control exactly as before. Say how many, rather
+            # than let the silent version stand.
+            lost += len(CONTROL_CHARS.findall(raw_pages[i]))
 
     chunks, chars = [], 0
     for n, raw in enumerate(raw_pages, 1):
@@ -1152,11 +1178,25 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
         notes.append(f"{repaired} garbled page(s) re-read with pdftotext")
     if dropped:
         notes.append(f"{dropped} garbled page(s) dropped")
+    if recovered:
+        notes.append(f"{recovered} Symbol-font letter(s) recovered")
+
+    # The front-matter line, and it is written ONLY when something could not be
+    # identified. A `symbols: ok` on every extract would be a claim about the
+    # 2,876 files nobody has re-read, which is the standing-sentence trap this
+    # repo keeps falling into; an absent line therefore means NOT ASSESSED, and
+    # the docs say so rather than letting it read as "nothing was lost".
+    symbols = ""
+    if unmapped:
+        symbols = f"{len(unmapped)} unidentified ({', '.join(sorted(unmapped))})"
+    elif lost:
+        symbols = f"{lost} character(s) dropped, pdftotext unavailable"
+
     # The page fraction travels with the rest because it needs the RAW pages,
     # which only exist in here: boilerplate has to be found while the lines are
     # still lines, and the caller only ever sees the joined body.
     return ("\n\n".join(chunks), pages, chars, content_chars(raw_pages),
-            page_text_fraction(raw_pages), "; ".join(notes))
+            page_text_fraction(raw_pages), "; ".join(notes), symbols)
 
 
 def require_ocr_stack() -> None:
@@ -1246,6 +1286,55 @@ def strip_control(text: str) -> str:
     return CONTROL_CHARS.sub("", text)
 
 
+# Greek letters that Cadmus / Dartmouth Journal Services typesetting encodes in
+# a Symbol font whose ToUnicode CMap lands outside Greek. PyMuPDF returns the
+# raw code (\x01, \x02 ...), `strip_control` deletes it as noise, and the
+# sentence closes up around the hole: `text/Bellais2006Aslfm.md` read "ligated
+# the -carboxylate of D-Asp to the -amino group", which is grammatical,
+# quotable, and has deleted the answer. `ocr: false`, no marker anywhere.
+# `library` found it on 2026-12-17 while answering a chemistry question.
+#
+# **The remap is keyed on what PDFTOTEXT gives, not on the raw code, and that
+# is not a detail.** Measured across this library's cached PDFs, the PyMuPDF
+# code is font-specific: \x01 stands for a space, a degree sign, U+2423,
+# U+2424, LATIN SMALL LETTER SHARP S and more, in different files. There is no
+# deterministic table from the raw code, so a page carrying one is re-read with
+# pdftotext, whose ToUnicode-based output IS consistent.
+#
+# Each of the four below is corroborated by evidence the codepoint itself does
+# not supply -- the word that follows it, across every affected PDF:
+#   U+2423 -> alpha    helix x21, atoms x6, carboxyl x5, subunits x3
+#   U+2424 -> beta     hairpin x7, lactam x4, aspartyl x3, sheet x2
+#   U+2425 -> gamma    phosphate x14, carbon x2, imino x1
+#   U+2440 -> epsilon  amino x5
+# U+242C, U+242E, U+243A and U+243E also occur and are NOT mapped: their
+# following words ("and", "mol", "from") identify nothing, and a guess here
+# writes a wrong letter into the one artifact that outlives the PDF.
+SYMBOL_GREEK = {"␣": "α", "␤": "β",
+                "␥": "γ", "⑀": "ε"}
+# Control Pictures + OCR blocks: where this family of broken CMaps lands.
+SYMBOL_SUSPECT = re.compile(r"[␀-⑟]")
+
+
+def recover_symbol_text(text: str) -> tuple[str, int, list[str]]:
+    """Map a Symbol-font page's codepoints back to Greek.
+
+    Returns (text, letters recovered, codepoints left unidentified).
+
+    Only the four corroborated letters are substituted. What is left over is
+    REPORTED rather than deleted or guessed, because the whole defect being
+    fixed here is a loss that left no trace.
+    """
+    recovered = 0
+    for bad, good in SYMBOL_GREEK.items():
+        n = text.count(bad)
+        if n:
+            text = text.replace(bad, good)
+            recovered += n
+    left = sorted({f"U+{ord(c):04X}" for c in SYMBOL_SUSPECT.findall(text)})
+    return text, recovered, left
+
+
 def clean_page_text(text: str) -> str:
     text = strip_control(text)
     # join words broken across a line by hyphenation: "cataly-\nsis" -> "catalysis"
@@ -1258,7 +1347,8 @@ def clean_page_text(text: str) -> str:
 
 
 def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
-                  ocr: bool = False, attachment: str = "", pdf: str = "zotero") -> str:
+                  ocr: bool = False, attachment: str = "", pdf: str = "zotero",
+                  symbols: str = "") -> str:
     ids = doc.get("identifiers") or {}
     authors = "; ".join(
         f"{(p.get('last_name') or '').strip()}, {(p.get('first_name') or '').strip()}".strip(", ")
@@ -1292,6 +1382,15 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
         # and reads as `zotero`, which is what it was.
         f"pdf: {pdf}",
         f"record_id: {doc.get('id', '')}",
+    ]
+    # ONLY when something could not be identified. Absent means NOT ASSESSED --
+    # never "nothing was lost" -- because every extract written before
+    # 2026-12-17 lacks the line and some of them ARE lossy. A flag that is
+    # present only on bad news cannot make a false claim about the silent
+    # majority, which an always-written `symbols: ok` would.
+    if symbols:
+        front.append(f"symbols: {symbols}")
+    front += [
         "---",
         "",
         f"# {doc.get('title') or key}",
@@ -1891,7 +1990,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                    "detail": detail}
                         continue
 
-                    body, pages, chars, content, page_frac, garble = extract_pdf_text(data)
+                    body, pages, chars, content, page_frac, garble, symbols = \
+                        extract_pdf_text(data)
                     from_ocr = False
                     # Thin by volume, OR text on too few of its own pages. The
                     # second catches a scan whose cover page carries the whole
@@ -1974,7 +2074,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                  # record can in principle hold
                                                  # one of each.
                                                  pdf=("local" if str(f.get("id", "")).startswith("store-")
-                                                      else "zotero"))
+                                                      else "zotero"),
+                                                 symbols=symbols)
                         # Belt and braces. clean_page_text has already stripped
                         # these per page; if any reach here, something built text
                         # by another route and the extract would be invisible to

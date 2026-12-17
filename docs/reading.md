@@ -32,6 +32,31 @@ and it now usually means the opposite. The extract carries the answer too: its
 front matter says `pdf: local` and its banner names the machine holding the
 bytes. An extract with no `pdf:` line predates the field and means `zotero`.
 
+### `symbols:` — characters this extract could not identify
+
+Some journals (Cadmus / Dartmouth Journal Services typesetting: JBC, Cell,
+PNAS, Science, Biophysical Journal, JCP) embed a Symbol font whose character
+map lands outside Greek, so a Greek letter arrives as an unmapped code. Those
+are now recovered — α, β, γ and ε — rather than dropped, which they were until
+2026-12-17. The failure that prompted it is worth knowing about as a reader:
+`Bellais2006Aslfm` read *"ligated the -carboxylate of D-Asp to the -amino
+group"*, which is grammatical, quotable, and missing the two letters that are
+the whole answer.
+
+Where a code cannot be identified it is **reported, never guessed at**, in a
+`symbols:` line naming what was left:
+
+```
+symbols: 2 unidentified (U+242E, U+2432)
+```
+
+**An extract with no `symbols:` line has NOT been checked — it does not mean
+nothing was lost.** Every extract written before 2026-12-17 lacks the line, and
+some of those are lossy; the line appears only on files the current extractor
+has read and found something it could not place. So its absence is silence, not
+a clean bill of health. A paper whose argument turns on a Greek letter is worth
+checking against the PDF if its extract predates the fix.
+
 On Cameron's library the middle one is empty: the archive was a transit buffer
 for the migration between backends and was deleted on 2026-10-02 once every
 attachment had been verified present in Zotero. So in practice a miss goes to
