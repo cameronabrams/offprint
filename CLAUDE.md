@@ -1181,6 +1181,22 @@ reader to arbitrate. A substitution here would write a guess into the artifact
 that outlives the PDF, which is the thing the Greek work above refused to do
 with four codepoints it could not corroborate.
 
+**`½` is the route deliberately not taken, and it is the best illustration of
+why nothing is substituted.** `library` sent `½` = `[` on 2026-12-18 from
+`Abrams2010Large` and `Abrams2012Fly`, where `rxV½xðtÞ` is ∇ₓV[x(t)] — real,
+and confirmed here. It cannot become a fourth detection route. Twenty-five
+extracts carry `½` and trip nothing else, and about twenty-one of those are a
+genuine one-half: `V(r) = ½kb(r−b)²` in `Berendsen1995Gromacs`, `ν ≤ ½` in
+`Greaves2011Poisson`, `−½+y, −½−z` in `Reynolds1976Crystal`'s symmetry
+operator. So the same character is an open bracket in one paper of this
+library and one-half in another, which is the `\x01` problem of the section
+above arriving one layer up. Adding the route would cost twenty-one false
+positives to gain about four — `Yang2013Curing`, `Zimmerman2017Direct`,
+`Deserno1999Efficient`, `Colombo2002Ight`, all of them RSC/Wiley files where
+`5` is `=` and `z` is `+`. **That gap is known and bounded, not an oversight**;
+it is written down here so the next reader does not "complete" the character
+set and lose the precision that makes the flag worth reading.
+
 So `symbol_font:` is a flag and a banner, carrying the **evidence** rather than
 a verdict — `33 look-alike(s) (¼ Þ ð þ); 3 D-for-delta token(s)`. Three routes,
 reported separately, because a flag resting on one `DHvap` is weaker than one
