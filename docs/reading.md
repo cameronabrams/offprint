@@ -86,13 +86,15 @@ and `≠` in `Aharoni1997Detection`. The flag tells you to render the page; it
 does not claim to know what the page says.
 
 As with `symbols:`, **absence means not assessed.** Measured on 2026-12-18,
-559 of 2,920 extracts (19%) trip this test, and none of them carries the line
-yet — the flag is written when an extract is produced, and a refresh does not
-re-read an attachment whose bytes have not changed. It is also not a Nature
-problem: 16 of the 559 are Nature, and the rest are Biophysical Journal,
-Polymer, PNAS, J. Chem. Phys., Phys. Rev. E and three dozen others. Treat any
-equation, inequality, sign or Greek letter in an extract as unverified until
-you have looked at the page, whatever the front matter says.
+559 of 2,920 extracts — 19% — trip this test. They were flagged by a one-off
+sweep rather than by a refresh, because a refresh does not re-read an
+attachment whose bytes have not changed; an extract added since then carries
+the line from the moment it is written. An OCR extract is never assessed at
+all, by design. It is also not a Nature problem: 16 of the 559 are Nature, and
+the rest are Biophysical Journal, Polymer, PNAS, J. Chem. Phys., Phys. Rev. E
+and three dozen others. Treat any equation, inequality, sign or Greek letter
+in an extract as unverified until you have looked at the page, whatever the
+front matter says.
 
 On Cameron's library the middle one is empty: the archive was a transit buffer
 for the migration between backends and was deleted on 2026-10-02 once every

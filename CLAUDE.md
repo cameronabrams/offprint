@@ -206,6 +206,27 @@ alarm. `library` found it on the second pass, which is a pass nobody would run
 except to check. **A migration is at its most dangerous once it has succeeded**,
 because its guards are still armed and their premises are no longer true.
 
+**`symbolsweep.py` is the second migration of this kind and ends the same
+way.** It writes `symbol_font:` and its banner into the extracts that predate
+0.58.0 — 559 of them, which no refresh will ever revisit — and it is deleted
+once it has run. Three things in it are there because the paragraph above
+taught them. Its second run is the dangerous one, so an already-flagged
+extract is a *separate counted category* and the run says in so many words
+that finding 559 of them is what a second pass looks like and not a failure.
+The `ocr: true` exclusion — 96 extracts, documented and deliberate — is
+reported in the same quiet channel rather than beside the refusals that need
+a person, which is the `zotero_inbox` leftover line's mistake. And the verdict
+is recomputed from the BODY, never the whole file: the banner quotes the
+characters it is about, so a detector pointed at the raw file reads its own
+warning as evidence and inflates the count on every pass. A test asserts that
+the two differ.
+
+A fourth thing it got wrong first, and the test caught: a file with no closing
+line was discovered late and refused with *"the closing line moved between two
+reads of this file"* — a race that had not happened. The check is up front now
+and names the real cause. Same family as the `no-text` message that asserted a
+scan.
+
 `identify.py`, `fromdoi.py` and `zotero.py` are modules, not CLIs: the two
 halves of filing a paper, and the read-only Zotero client. `finding.py --replay` re-checks every record in `findings/` against its extract
 and writes nothing. `finding.py`, `pdbrefs.py` and `whatbreaks.py`
@@ -1254,8 +1275,19 @@ refresh** — the same freeze that kept 2,857 extracts naming a retired backend.
 Measured 2026-12-18, that is **559 of 2,920 extracts, 19%**, and the list is in
 `offprint-symbol-font-census-20261218.tsv`. It is also not a Nature problem:
 16 of the 559 are Nature and the rest are Biophysical Journal, Polymer, PNAS,
-J. Chem. Phys., Phys. Rev. E and three dozen more. Repairing them is a
-whole-library run and therefore Cameron's call, not this repo's.
+J. Chem. Phys., Phys. Rev. E and three dozen more.
+
+**Cameron approved the sweep the same day, and the cost he was quoted was too
+high.** `library` priced it at 23 stale `citations/` files — the
+`source: extract` ones, where the reference list came from the extract body.
+The real number is **zero**: `extract_sha` hashes `split_generated(raw)[1]`
+and `symbolsweep.py` touches only `split_generated(raw)[0]`, so not one page
+map moves. The flag being a pure function of the body is what makes that
+possible — the sweep is a preamble rewrite, not a re-extraction, and it needs
+no PDF, no network and no credentials. Verified per file at run time rather
+than asserted here, and verified again afterwards against a copy of the live
+tree: 559 changed, 0 bodies moved, 0 hashes moved, 0 flags computed off the
+wrong input.
 
 ## An inbox that keeps what it has finished is not a queue
 

@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.58.0"
+__version__ = "0.59.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -1400,6 +1400,31 @@ def symbol_font_suspect(body: str) -> str:
     return "; ".join(found)
 
 
+def symbol_font_banner(key: str, suspect: str, pdf: str, where: str) -> str:
+    """The warning that goes above the body of a suspect extract.
+
+    Its own function because `text_document` is not the only thing that writes
+    it: `symbolsweep.py` puts it into extracts that already exist, which no
+    refresh will ever revisit. Two copies of one sentence is how a swept file
+    and a freshly written one come to disagree about what the warning says.
+    """
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    return (
+        "> **Characters in this file may stand for symbols rather than for "
+        "themselves.** This paper's typesetting keeps Greek letters and "
+        "operators in a Symbol font, and every extraction route reads the "
+        "Latin characters sharing those slots — so an operator, a bracket "
+        "or a Δ can arrive as `¼`, `þ`, `ð`, `Þ` or a capital `D`. "
+        "**Nothing is missing and nothing reads as broken**: a mangled "
+        "equation looks like a valid one. What each character stands for "
+        "varies by font, so nothing here is substituted and no mapping is "
+        "implied. **Do not quote an equation, an inequality, a sign or a "
+        f"Greek letter out of this file** — render the page with {page} "
+        f"and read it there. Found: {suspect}."
+    )
+
+
 def clean_page_text(text: str) -> str:
     text = strip_control(text)
     # join words broken across a line by hyphenation: "cataly-\nsis" -> "catalysis"
@@ -1539,22 +1564,7 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # instruction printed into a file that travels has to be executable
     # wherever the file lands.
     if suspect:
-        page = (f"`get_pdf.py {key}`" if pdf != "local"
-                else f"`get_pdf.py {key}`, on {where}")
-        front += [
-            "> **Characters in this file may stand for symbols rather than for "
-            "themselves.** This paper's typesetting keeps Greek letters and "
-            "operators in a Symbol font, and every extraction route reads the "
-            "Latin characters sharing those slots — so an operator, a bracket "
-            "or a Δ can arrive as `¼`, `þ`, `ð`, `Þ` or a capital `D`. "
-            "**Nothing is missing and nothing reads as broken**: a mangled "
-            "equation looks like a valid one. What each character stands for "
-            "varies by font, so nothing here is substituted and no mapping is "
-            "implied. **Do not quote an equation, an inequality, a sign or a "
-            f"Greek letter out of this file** — render the page with {page} "
-            f"and read it there. Found: {suspect}.",
-            "",
-        ]
+        front += [symbol_font_banner(key, suspect, pdf, where), ""]
     check = ("check the PDF itself before quoting either" if pdf != "local"
              else f"check the PDF itself before quoting either, on {where}")
     front += [

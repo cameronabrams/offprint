@@ -3736,6 +3736,84 @@ def main():
           "the plan is WRITTEN, holding the two that are still there and not "
           "the one that is not")
 
+    print("\nsymbolsweep: the flag reaches extracts no refresh will revisit")
+    # 0.58.0 added `symbol_font:` to `text_document`, and `harvest_attachments`
+    # skips an attachment whose filehash has not changed -- so all 559 affected
+    # extracts in the live library would have stayed silent forever. Cameron
+    # approved a sweep on 2026-12-18.
+    import symbolsweep as sw
+    import citemap as _cm
+
+    sus_body = ("<!-- p. 1 -->\n\nthe results give DGapp \u00bc 2RTlnKapp, "
+                "for direct comparison with biophysical data.\n")
+    sus_raw = mm.text_document(DOCS[0], "Hessa2005Recognition", sus_body, 5, 31170)
+    # Strip the flag back off to make a pre-0.58.0 file: exactly what is on disk.
+    old_raw = "\n".join(ln for ln in sus_raw.split("\n")
+                        if not ln.startswith("symbol_font:")
+                        and "may stand for symbols" not in ln)
+    old_raw = old_raw.replace("\n\n\n*Cite as", "\n\n*Cite as")
+    check("symbol_font:" not in old_raw, "the fixture starts with no flag")
+
+    new_raw, verdict, refusal = sw.sweep_one(old_raw, "Hessa2005Recognition")
+    check(refusal == "" and "look-alike" in verdict,
+          f"a suspect extract is swept ({verdict!r})")
+    check("symbol_font: " + verdict in new_raw,
+          "the flag lands in the front matter with its evidence")
+    check("may stand for symbols rather than for themselves" in new_raw,
+          "and the banner above the body")
+
+    # THE GUARANTEE. findings/ verifies quotes against the body by substring
+    # and citemap.extract_sha hashes it; a sweep that moved it would break
+    # records already on disk.
+    check(mm.split_generated(new_raw)[1] == mm.split_generated(old_raw)[1],
+          "the body is byte-identical -- only the generated preamble moves")
+    check(_cm.extract_sha(new_raw) == _cm.extract_sha(old_raw),
+          "so extract_sha does not move, and no citations/ file goes stale")
+
+    # And it produces what a fresh extraction would, rather than something
+    # that merely looks like it. Two spellings of one sentence is how a swept
+    # file and a new one come to disagree.
+    check(new_raw == sus_raw,
+          "a swept file is byte-identical to one text_document writes today")
+
+    # THE SECOND RUN, which is where reheader.py went wrong: its guards stayed
+    # armed after their premises stopped being true.
+    again, v2, r2 = sw.sweep_one(new_raw, "Hessa2005Recognition")
+    check(again == "" and v2 == "" and r2 == "already flagged",
+          f"a second run leaves it alone and says why, as its own category "
+          f"({r2!r})")
+
+    # SELF-CONTAMINATION. The banner quotes the characters it is about, so a
+    # detector pointed at the whole file reads its own warning as evidence.
+    body_verdict = mm.symbol_font_suspect(mm.split_generated(new_raw)[1])
+    raw_verdict = mm.symbol_font_suspect(new_raw)
+    check(body_verdict == verdict and raw_verdict != verdict,
+          f"the verdict comes from the BODY: off the whole file it inflates "
+          f"({raw_verdict!r} against {body_verdict!r})")
+
+    # Refusals, each for a different reason, and none of them silent.
+    clean_raw = mm.text_document(DOCS[0], "K", "<!-- p. 1 -->\n\nordinary "
+                                 "prose with \u0394G = \u2212RT ln K.\n", 1, 40)
+    _n, _v, r_clean = sw.sweep_one(clean_raw, "K")
+    check(_n == "" and _v == "" and r_clean == "",
+          "an extract with nothing wrong with it is neither written nor "
+          "refused -- it is just clean")
+    ocr_raw = mm.text_document(DOCS[0], "K", sus_body, 5, 100, ocr=True)
+    _n2, _v2, r_ocr = sw.sweep_one(ocr_raw, "K")
+    check(_n2 == "" and "ocr: true" in r_ocr, f"an OCR extract is refused ({r_ocr})")
+    loc_raw = mm.text_document(DOCS[0], "K", sus_body, 5, 100, pdf="local")
+    loc_old = "\n".join(ln for ln in loc_raw.split("\n")
+                        if not ln.startswith("symbol_font:")
+                        and "may stand for symbols" not in ln)
+    _n3, _v3, r_loc = sw.sweep_one(loc_old, "K")
+    check(_n3 == "" and "pdf: local" in r_loc,
+          f"and so is a local one, whose banner would have to name a machine "
+          f"this run cannot know ({r_loc})")
+    _n4, _v4, r_cut = sw.sweep_one("---\ncitekey: K\n---\n\nbody \u00bc here\n", "K")
+    check(_n4 == "" and "Cite as" in r_cut,
+          f"an extract with no closing line is refused rather than guessed at "
+          f"({r_cut})")
+
     print("\nzotero_source: a Zotero item in the shape the generators take")
     import zotero_source as zs
 

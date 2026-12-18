@@ -4497,6 +4497,25 @@ may already exist — raising a private `Vanished` rather than catching `OSError
 at the loop, because `requests`' exceptions inherit from `OSError` and a
 network failure reported as a vanished file is a comfortable lie.
 
+### The flag reaches the files that needed it — 0.59.0
+
+Cameron approved the sweep on 2026-12-18. `symbolsweep.py` writes
+`symbol_font:` and its banner into the 559 extracts that predate 0.58.0, which
+no refresh would ever revisit: `harvest_attachments` skips an attachment whose
+filehash has not changed, the same freeze that left 2,857 extracts naming a
+retired backend.
+
+**The cost he approved was overstated and the real one is zero.** It was
+priced at 23 stale `citations/` files; `extract_sha` hashes the body and this
+rewrites only the generated preamble, so no page map moves and no `findings/`
+quote shifts. Checked per file at run time, and again afterwards against a
+copy of the live tree: 559 changed, 0 bodies moved, 0 hashes moved.
+
+Built dry-run-by-default at `library`'s request, and run by them against their
+own library rather than from this clone — the tool is this session's, the
+library is theirs. It is a migration and is deleted once it has run, the way
+`reheader.py` was, with its second-run behavior tested rather than assumed.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers
