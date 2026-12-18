@@ -4513,8 +4513,18 @@ copy of the live tree: 559 changed, 0 bodies moved, 0 hashes moved.
 
 Built dry-run-by-default at `library`'s request, and run by them against their
 own library rather than from this clone — the tool is this session's, the
-library is theirs. It is a migration and is deleted once it has run, the way
-`reheader.py` was, with its second-run behavior tested rather than assumed.
+library is theirs. **It ran on 2026-12-18 and was deleted the same day**, the
+way `reheader.py` was; `git show v0.59.1:symbolsweep.py` has it. `library`
+verified it independently of the script's own checks — snapshot, then diff all
+2,920 — and found 559 changed, every change an insert of three lines, zero
+modifications, zero deletions, and `finding.py --replay` clean over 213
+records.
+
+It also shipped one false sentence, which `library` caught: the run printed
+that the script *"is deleted now that it has run"*, which it never does. That
+is not a sentence that went stale — it was false on its first run, in a line
+saved into a log. Repaired to an instruction in 0.59.1 before the deletion, so
+the recoverable copy does not carry it.
 
 ## Deliberately not doing
 

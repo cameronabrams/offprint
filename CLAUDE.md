@@ -206,10 +206,19 @@ alarm. `library` found it on the second pass, which is a pass nobody would run
 except to check. **A migration is at its most dangerous once it has succeeded**,
 because its guards are still armed and their premises are no longer true.
 
-**`symbolsweep.py` is the second migration of this kind and ends the same
-way.** It writes `symbol_font:` and its banner into the extracts that predate
-0.58.0 — 559 of them, which no refresh will ever revisit — and it is deleted
-once it has run. Three things in it are there because the paragraph above
+**`symbolsweep.py` was the second migration of this kind and ended the same
+way.** It wrote `symbol_font:` and its banner into the 559 extracts that
+predate 0.58.0 — which no refresh would ever revisit — on 2026-12-18, and was
+deleted the same day; `git show v0.59.1:symbolsweep.py` has it if another
+preamble sweep is ever needed. `library` verified it independently of its own
+hash check, by snapshotting `text/` and diffing all 2,920 afterwards: 559
+changed, every change an insert, three lines each, zero modifications and zero
+deletions, and `finding.py --replay` over 213 records found nothing moved.
+What survives in the tree is the part that was never migration-specific —
+`symbol_font_suspect` and `symbol_font_banner` — plus one test, because the
+trap below is waiting for the next sweep too.
+
+Three things in it were there because the paragraph above
 taught them. Its second run is the dangerous one, so an already-flagged
 extract is a *separate counted category* and the run says in so many words
 that finding 559 of them is what a second pass looks like and not a failure.
@@ -221,11 +230,24 @@ characters it is about, so a detector pointed at the raw file reads its own
 warning as evidence and inflates the count on every pass. A test asserts that
 the two differ.
 
-A fourth thing it got wrong first, and the test caught: a file with no closing
-line was discovered late and refused with *"the closing line moved between two
-reads of this file"* — a race that had not happened. The check is up front now
-and names the real cause. Same family as the `no-text` message that asserted a
-scan.
+Two things it got wrong, and only one of them was caught before it shipped. A
+file with no closing line was discovered late and refused with *"the closing
+line moved between two reads of this file"* — a race that had not happened; a
+test caught that and the check moved up front.
+
+**The other reached the operator.** Its closing line read *"This script is a
+migration and is deleted now that it has run."* It does not delete itself and
+cannot: the operator runs it against a library, and the source lives in a
+clone that is somebody else's to change. `library` read that line with the
+file still on disk and said so. This is not the standing-sentence family —
+those sentences were true when written and a new kind of file made them false.
+This one was **false the first time it ran**, in a line saved into a run log,
+which is the `choose_attachment` docstring exactly: a promise written where a
+reader looks to find out whether to trust what just happened. The general
+rule, since it keeps arriving by new doors: **a run may report what it did and
+may instruct, but it must never narrate an action it does not perform.** It
+was repaired to an instruction in 0.59.1 and only then deleted, so the copy
+`git show` recovers is the honest one.
 
 `identify.py`, `fromdoi.py` and `zotero.py` are modules, not CLIs: the two
 halves of filing a paper, and the read-only Zotero client. `finding.py --replay` re-checks every record in `findings/` against its extract
