@@ -271,8 +271,18 @@ def main() -> int:
         (text / f"{k}.md").write_text(new, encoding="utf-8")
         written += 1
     print(f"{written} extract(s) rewritten.")
-    print("\nThis script is a migration and is deleted now that it has run. "
-          "Nothing else imports it.")
+    # AN INSTRUCTION, NOT A CLAIM. This said "is deleted now that it has
+    # run", which the script does not do and cannot do -- the operator runs
+    # it against a library, and the source lives in a clone that is somebody
+    # else's to change. `library` caught it the same afternoon, with the file
+    # still on disk at the moment the sentence printed. That is not a
+    # sentence that went stale; it was false the first time it ran, in a line
+    # saved into a run log, which is the `choose_attachment` docstring all
+    # over again.
+    print("\nThis was a migration and its work is done. Ask the offprint repo "
+          "to delete this script: a migration that outlives its migration "
+          "becomes an accommodation nobody can safely remove. Nothing else "
+          "imports it.")
     return 0
 
 
