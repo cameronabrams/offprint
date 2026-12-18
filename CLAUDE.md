@@ -1210,7 +1210,10 @@ Hessa table there turns an exponent into a coefficient.
 Worse, the ambiguity is not only between files. `Gangupomu2010All` reads
 `exp ( ½xi xiðt0Þ2 2d2 xi )` for exp(−[xᵢ − xᵢ(t₀)]²/2δ²), so inside **one**
 mangled expression `½` is an open bracket, the first `2` is an exponent, the
-second is a literal two, and the minus is simply gone. This is why the flag
+second is a literal two, and both the minus and the division slash are simply
+gone — the slash because the fraction was stacked and never was a character.
+Four meanings across two glyph classes, two operators absent, in one line of a
+paper Cameron wrote. This is why the flag
 reports evidence and never a mapping, and why the banner says in so many
 words that no mapping is implied: a per-file table would be read as a
 per-library one, which is how a tool that warns correctly still produces a
