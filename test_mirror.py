@@ -578,6 +578,86 @@ def main():
     check("symbols:" not in d_clean,
           "and is absent otherwise -- absent means NOT ASSESSED, never 'nothing was lost'")
 
+    print("\nSymbol-font TRANSLITERATION is flagged, and nothing is substituted")
+    # library, 2026-12-18: Hessa2005Recognition extracted as clean ocr:false
+    # prose whose equations read `DGapp ¼ 2RTlnKapp` for ΔGapp = −RT ln Kapp.
+    # pdftotext returns the same bytes, so the garbled-layer detector cannot
+    # see this class by construction -- there is no second reader to disagree.
+
+    hessa = "the results give DGapp ¼ 2RTlnKapp, for direct comparison"
+    found = mm.symbol_font_suspect(hessa)
+    check("look-alike" in found and "DGapp" in found,
+          f"a transliterated equation is flagged by both routes ({found!r})")
+    clean = "the results give \u0394Gapp = \u2212RT ln Kapp, with an \u03b1-helix"
+    check(mm.symbol_font_suspect(clean) == "",
+          "and a correctly encoded equation is not")
+
+    # THE FIXTURE THAT KILLS THE OBVIOUS DETECTOR. The report proposed gating
+    # on "the extract holds zero Greek", and named Moreno2006Membranotropic as
+    # a should-NOT-fire case on the strength of its 18 Greek characters. Those
+    # are alphas in a lipid abbreviation list, set in a different font; the
+    # equations in the same file read `%ðPhospholipid mixingÞ ¼ ...`. A Greek
+    # gate would go silent on an affected paper, which is the expensive
+    # direction.
+    moreno = ("PA, Egg L-\u03b1-phosphatidic acid; PC, Egg L-\u03b1-phosphatidyl"
+              "choline. Quantified according to the equation, "
+              "%\u00f0Phospholipid mixing\u00de \u00bc Ft F0 100")
+    check(mm.symbol_font_suspect(moreno) != "",
+          "real Greek elsewhere in the file does not excuse look-alikes")
+    # The other direction of the same gate: a paper with no Greek at all is
+    # not thereby suspect. Two of the report's should-NOT-fire fixtures --
+    # Pietschmann2000Evolutionarily, Denesvre1995Influence -- are exactly this.
+    check(mm.symbol_font_suspect("The virus was grown in Huh-7 cells.") == "",
+          "and a paper that simply has no Greek in it is not flagged")
+
+    # The hard case: no fraction glyph anywhere. Hessa2007Molecular has no `¼`
+    # at all, so a detector that greps for that one character misses it.
+    check("D-for-delta" in mm.symbol_font_suspect("where DHvap is the enthalpy"),
+          "a mangled delta is caught with no look-alike character present")
+    # ...and its false positives, which are stereochemistry prefixes whose
+    # hyphen the line-join ate. Excluded on evidence from the file, not by a
+    # list of residue names -- so BOTH directions have to be asserted, because
+    # a rule that only ever excludes is a rule that could return a constant.
+    check(mm.symbol_font_suspect("matched -DGlu-L-Lys and the D-Glu residue") == "",
+          "a D-Glu that the file also spells with its hyphen is not a delta")
+    check("DGlu" in mm.symbol_font_suspect("matched -DGlu-L-Lys in the peptide"),
+          "and the same token IS flagged when the file never spells it out")
+    check(mm.symbol_font_suspect("at the R&DCenter in Schenectady") == "",
+          "a word joined onto R&D is not a delta either")
+    check("ligature run" in mm.symbol_font_suspect("k(f) 1=cosh L \ufb03\ufb03\ufb03\ufb03\ufb03 2pif"),
+          "a run of ffi ligatures -- a square-root vinculum -- is flagged")
+    check(mm.symbol_font_suspect("the e\ufb03cient di\ufb00usion coe\ufb03cient") == "",
+          "but ordinary ligatures inside words are not")
+
+    # In the file. The flag is its own key: `symbols:` is what the extraction
+    # RUN could not map, this is what is visibly wrong with the BODY, and a
+    # re-extraction can clear the first and never the second.
+    sus = mm.text_document(DOCS[0], "Hessa2005Recognition", hessa, 5, 31170)
+    check("symbol_font: " in sus and "look-alike" in sus,
+          "the front matter carries the evidence, not a bare verdict")
+    check("may stand for symbols rather than for themselves" in sus,
+          "and the body carries a banner saying what that means for quoting")
+    check("get_pdf.py Hessa2005Recognition" in sus,
+          "which names the command that renders the page")
+    ok_doc = mm.text_document(DOCS[0], "Hessa2005Recognition", clean, 5, 31170)
+    check("symbol_font:" not in ok_doc and "may stand for symbols" not in ok_doc,
+          "and neither appears on an extract with nothing wrong with it")
+
+    # NOT on an OCR extract, where a look-alike is a misread glyph and not a
+    # font encoding -- the banner would be asserting a cause it had not tested.
+    ocr_sus = mm.text_document(DOCS[0], "K", hessa, 5, 31170, ocr=True)
+    check("symbol_font:" not in ocr_sus and "may stand for symbols" not in ocr_sus,
+          "an OCR extract gets no symbol_font flag")
+    check("Read by OCR, not extracted" in ocr_sus,
+          "and keeps the OCR banner it already had")
+
+    # A `pdf: local` extract gets the instruction it can actually follow.
+    loc = mm.text_document(DOCS[0], "K", hessa, 5, 31170, pdf="local")
+    check("may stand for symbols" in loc and "held only on" in loc,
+          "the symbol banner stacks with the local one")
+    check(loc.index("held only on") < loc.index("may stand for symbols"),
+          "after it, so the reader learns where the bytes are first")
+
     # Short documents are exempt: across one or two pages "repeated on most
     # pages" is meaningless, and a note should not be judged on it.
     two = ["Identical text on both pages."] * 2
@@ -3550,6 +3630,111 @@ def main():
           and saved_plan.get("version") == mm.__version__,
           "carrying the files, the --no-create setting it was read under, and "
           "the version that wrote it")
+
+    # ---- a file that disappears mid-run does not take the run with it ----
+    # library, 2026-12-18: a dry run over <out>/inbox/ died with an unhandled
+    # FileNotFoundError after planning 8 of 11 files. Cameron had deleted three
+    # .txt files on another machine and Syncthing propagated the deletion into
+    # the window between the directory listing and the read. Nothing was
+    # corrupted; 8 correct identifications and the plan they belonged in were
+    # thrown away, and a dry run that dies partway is indistinguishable by its
+    # exit status from one that found nothing to do.
+    import io, contextlib
+    check(not issubclass(zi.Vanished, OSError),
+          "Vanished is NOT an OSError, so the loop's catch cannot swallow a "
+          "network failure -- requests' own exceptions inherit from OSError")
+    import requests as _rq
+    check(issubclass(_rq.exceptions.RequestException, OSError),
+          "which is not hypothetical: they really do")
+
+    missing = zdir / "no-such-file.pdf"
+    for label, call in [
+        ("plan_one", lambda: zi.plan_one(zdir, missing, "", "", {}, True)),
+        ("plan_record", lambda: zi.plan_record(missing, {})),
+        ("plan_departure", lambda: zi.plan_departure(
+            missing, {}, {missing.name: {"md5": "x", "plan": {}}})),
+    ]:
+        try:
+            call()
+            check(False, f"{label} raises Vanished for a file that is gone")
+        except zi.Vanished as exc:
+            check("disappeared" in str(exc) or "could not be read" in str(exc),
+                  f"{label} raises Vanished, saying so ({exc})")
+
+    # The window is open for the whole of plan_one, not just its first read:
+    # has_content and identify open the file again themselves.
+    _hc, _id = zi.has_content, zi.identify
+    try:
+        def _gone(*_a, **_k):
+            raise FileNotFoundError(2, "No such file or directory")
+        zi.has_content = _gone
+        try:
+            zi.plan_one(zdir, real, "", "", {}, True)
+            check(False, "a disappearance inside has_content reads as Vanished")
+        except zi.Vanished as exc:
+            check("text was being read" in str(exc),
+                  f"a disappearance inside has_content reads as Vanished ({exc})")
+        zi.has_content = _hc
+        zi.identify = _gone
+        try:
+            zi.plan_one(zdir, real, "", "", {}, True)
+            check(False, "and one inside identify does too")
+        except zi.Vanished as exc:
+            check("being identified" in str(exc), f"and one inside identify "
+                  f"does too ({exc})")
+    finally:
+        zi.has_content, zi.identify = _hc, _id
+
+    # END TO END, with the deletion landing in the real window: `main` lists
+    # the directory, then spends ~20 s listing Zotero's items, and the file
+    # goes during that. The plans either side of it have to survive.
+    vdir = tmp / "vanish"
+    (vdir / "inbox").mkdir(parents=True)
+    (vdir / ".mirror").mkdir(parents=True)
+    (vdir / ".mirror" / "citekeys.json").write_text(
+        json.dumps({"zotero:ZK9": "Shan2001Influence"}), encoding="utf-8")
+    for name in ("a-first.pdf", "m-gone.pdf", "z-last.pdf"):
+        (vdir / "inbox" / name).write_bytes(pdf_bytes)
+
+    class _NoChildren:
+        def paged(self, *_a, **_k):
+            return []
+
+    _argv, _creds, _Zc, _W, _idx = (sys.argv, zi.load_zotero_credentials,
+                                    zi.Zotero, zi.ZoteroWriter,
+                                    zi.zotero_doi_index)
+    _identify2, _existing2 = zi.identify, zi.existing_document
+    try:
+        sys.argv = ["zotero_inbox.py", "--out", str(vdir)]
+        zi.load_zotero_credentials = lambda: ("k", "u")
+        zi.Zotero = lambda *_a, **_k: _NoChildren()
+        zi.ZoteroWriter = lambda _z: None
+        # The listing is over; this is the gap the deletion lands in.
+        zi.zotero_doi_index = lambda _z: ((vdir / "inbox" / "m-gone.pdf").unlink()
+                                          or {})
+        zi.identify = lambda _p: ({"title": "Influence of vinyl ester"},
+                                  "10.1234/x", "first pages")
+        zi.existing_document = lambda *_a, **_k: "Shan2001Influence"
+        vbuf = io.StringIO()
+        with contextlib.redirect_stdout(vbuf):
+            rc = zi.main()
+        vout = vbuf.getvalue()
+    finally:
+        (sys.argv, zi.load_zotero_credentials, zi.Zotero, zi.ZoteroWriter,
+         zi.zotero_doi_index) = _argv, _creds, _Zc, _W, _idx
+        zi.identify, zi.existing_document = _identify2, _existing2
+
+    check(rc == 0, f"the run finishes rather than dying ({rc})")
+    check("m-gone.pdf" in vout and "disappeared" in vout,
+          "and names the file that went away, in the ! channel")
+    check("a-first.pdf" in vout and "z-last.pdf" in vout,
+          "while the files either side of it are still planned")
+    check("would file: 2" in vout and "skipped: 1" in vout,
+          f"and the counts say 2 and 1, not a traceback ({vout.splitlines()[-4:]})")
+    vplan = mm.load_json(mm.mirror_state_dir(vdir) / "inbox-plan.json", {})
+    check(sorted((vplan.get("files") or {})) == ["a-first.pdf", "z-last.pdf"],
+          "the plan is WRITTEN, holding the two that are still there and not "
+          "the one that is not")
 
     print("\nzotero_source: a Zotero item in the shape the generators take")
     import zotero_source as zs

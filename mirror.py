@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.57.0"
+__version__ = "0.58.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -1335,6 +1335,71 @@ def recover_symbol_text(text: str) -> tuple[str, int, list[str]]:
     return text, recovered, left
 
 
+# SYMBOL-FONT TRANSLITERATION, which is the OPPOSITE failure to the one above
+# and needs the opposite remedy. There, a glyph the extractor could not map
+# was deleted and left a hole a reader might notice. Here nothing is missing:
+# the publisher stored the Symbol font's slots as the Latin characters that
+# share them, so every extraction route -- PyMuPDF and pdftotext alike, byte
+# for byte -- reads `DGapp` for ΔGapp and `¼` for `=`. The result is an
+# English sentence with a wrong equation in it, `ocr: false`, no gap, and
+# nothing anywhere saying so. `library` found it on 2026-12-18 in two Nature
+# papers; measured over this library it is 559 extracts, 19% of them.
+#
+# **Nothing is repaired, and that is deliberate.** The table is font-specific
+# exactly as the raw codes above are: measured here, `Þ` is a close bracket in
+# `Hessa2005Recognition` and `≠` in `Aharoni1997Detection`, and `¼` is a real
+# one-quarter in `Bailey1967Crystal`'s anisotropic temperature factor. Nor is
+# there a second reader to arbitrate -- pdftotext returns the same bytes, which
+# is why the garbled-layer detector cannot see this class at all. A
+# substitution would write a guess into the artifact that outlives the PDF. The
+# flag sends the reader to the page; it does not claim to know what the page
+# says.
+SYMBOL_LOOKALIKE = re.compile("[\u00bc\u00fe\u00f0\u00de]")   # ¼ þ ð Þ
+# A capital delta that arrived as a Latin D: ΔGapp -> DGapp. Its false
+# positives are the stereochemistry prefixes -- `D-Glu` loses its hyphen to the
+# line-join in `clean_page_text` and becomes `DGlu` -- and they are excluded on
+# evidence from the file rather than by a list of residue names: if the extract
+# writes `D-<suffix>` anywhere, the joined spelling is that word. Measured, that
+# one test removes every one of them (`DGlu`, `DSer`, `DGlucopyranoside`,
+# `DCarboxypeptidase`) and keeps every `DGapp`.
+SYMBOL_DELTA_TOKEN = re.compile(r"(?<!&)\bD([GHSCV][a-z]{2,})\b")
+# Four or more ffi ligatures in a row: a square-root vinculum, never a word.
+SYMBOL_LIGATURE = re.compile("\ufb03{4,}")
+
+
+def symbol_font_suspect(body: str) -> str:
+    """Evidence that this extract's characters stand for other characters.
+
+    Returns what was found, or "" for nothing found.
+
+    **A pure function of the body**, which is the property that matters most:
+    it needs no PDF, so an extract already on disk can be judged without bytes
+    that in this library are usually gone. `symbols:` is the other kind -- it
+    reports what the extraction RUN could not map, which only the run knows.
+
+    The three routes are reported SEPARATELY rather than collapsed into one
+    verdict. A flag resting on a single `DHvap` is weaker evidence than one
+    resting on 33 look-alikes, and a reader who cannot see which fired cannot
+    tell those apart.
+    """
+    look = SYMBOL_LOOKALIKE.findall(body)
+    deltas = []
+    for suffix in sorted(set(SYMBOL_DELTA_TOKEN.findall(body))):
+        if re.search(r"\bD-" + re.escape(suffix) + r"\b", body, re.I):
+            continue
+        deltas.append("D" + suffix)
+    runs = len(SYMBOL_LIGATURE.findall(body))
+    found = []
+    if look:
+        found.append(f"{len(look)} look-alike(s) ({' '.join(sorted(set(look)))})")
+    if deltas:
+        found.append(f"{len(deltas)} D-for-delta token(s) "
+                     f"({', '.join(deltas[:4])})")
+    if runs:
+        found.append(f"{runs} ligature run(s)")
+    return "; ".join(found)
+
+
 def clean_page_text(text: str) -> str:
     text = strip_control(text)
     # join words broken across a line by hyphenation: "cataly-\nsis" -> "catalysis"
@@ -1390,6 +1455,22 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # majority, which an always-written `symbols: ok` would.
     if symbols:
         front.append(f"symbols: {symbols}")
+    # THE OTHER symbol flag, and a separate key on purpose. `symbols:` above is
+    # what the extraction RUN could not map; this is what is visibly wrong with
+    # the BODY, and the two have different futures as well as different
+    # evidence -- a re-extraction under a newer version can clear `symbols:`,
+    # and nothing will ever clear this one, because the publisher's bytes are
+    # what they are. One key would make those indistinguishable.
+    #
+    # Not computed for an OCR extract. A look-alike character means something
+    # else there -- a misread glyph, not a font encoding -- and the banner
+    # below would then assert a cause its test did not check, which is the
+    # failure this repo keeps finding in its own messages. Measured, no OCR
+    # extract in the library trips it anyway; the exclusion is about what the
+    # flag would MEAN, not about volume.
+    suspect = "" if ocr else symbol_font_suspect(body)
+    if suspect:
+        front.append(f"symbol_font: {suspect}")
     front += [
         "---",
         "",
@@ -1452,6 +1533,28 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
                 "elsewhere.",
                 "",
             ]
+    # Stacks with the `pdf: local` banner above and cannot stack with either
+    # OCR banner, because `suspect` is empty whenever `ocr` is set. It defers
+    # to the same `where`, for the same reason the local banner exists: an
+    # instruction printed into a file that travels has to be executable
+    # wherever the file lands.
+    if suspect:
+        page = (f"`get_pdf.py {key}`" if pdf != "local"
+                else f"`get_pdf.py {key}`, on {where}")
+        front += [
+            "> **Characters in this file may stand for symbols rather than for "
+            "themselves.** This paper's typesetting keeps Greek letters and "
+            "operators in a Symbol font, and every extraction route reads the "
+            "Latin characters sharing those slots — so an operator, a bracket "
+            "or a Δ can arrive as `¼`, `þ`, `ð`, `Þ` or a capital `D`. "
+            "**Nothing is missing and nothing reads as broken**: a mangled "
+            "equation looks like a valid one. What each character stands for "
+            "varies by font, so nothing here is substituted and no mapping is "
+            "implied. **Do not quote an equation, an inequality, a sign or a "
+            f"Greek letter out of this file** — render the page with {page} "
+            f"and read it there. Found: {suspect}.",
+            "",
+        ]
     check = ("check the PDF itself before quoting either" if pdf != "local"
              else f"check the PDF itself before quoting either, on {where}")
     front += [

@@ -102,6 +102,46 @@ def die(msg: str):
     sys.exit(f"error: {msg}")
 
 
+class Vanished(Exception):
+    """A file that was in the listing and is not there when it is read.
+
+    `<out>/inbox/` is inside the Syncthing tree and the documented workflow is
+    that Cameron drops papers into it while an agent works, from whichever
+    machine he is on. So the directory is mutable for the whole length of a
+    run -- which includes a ~20 s listing of 2,800 Zotero items -- and a file
+    deleted on a laptop lands in the window between the listing and the read.
+
+    On 2026-12-18 three `.txt` files went that way and the unhandled
+    `FileNotFoundError` took the whole run down with them, discarding **8
+    correctly identified PDFs** and the plan they would have been written
+    into. A dry run that dies partway is also indistinguishable, from the exit
+    status alone, from one that found nothing to do.
+
+    This is its own exception rather than an `except OSError` around the loop
+    on purpose. `requests`' exceptions inherit from `OSError`, and the loop
+    talks to Zotero -- so a blanket catch would report a network failure as a
+    file that disappeared, which is this repo's recurring "a message must not
+    assert a cause its test did not check".
+    """
+
+
+def read_file(path: Path) -> bytes:
+    """The bytes of an inbox file, or `Vanished` if it is no longer readable.
+
+    Every read of a file in the inbox goes through this. Guarding only the
+    first one -- the one that happened to produce the traceback -- would leave
+    four more, including two after a Zotero record has already been created.
+    """
+    try:
+        return path.read_bytes()
+    except FileNotFoundError as exc:
+        raise Vanished("disappeared before it could be read -- inbox/ is "
+                       "replicated, so a deletion elsewhere can land "
+                       "mid-run") from exc
+    except OSError as exc:      # a half-synced file, a bad mount
+        raise Vanished(f"could not be read: {exc}") from exc
+
+
 def zotero_key_for(out: Path, citekey: str) -> str:
     """The Zotero item key a citation key resolves to, or ''.
 
@@ -244,17 +284,27 @@ def plan_one(out: Path, path: Path, forced_key: str, forced_item: str,
     been reported as "not in the library" -- inviting a second record for a
     paper Zotero already held.
     """
-    data = path.read_bytes()
+    data = read_file(path)
     if not looks_like_pdf(data):
         return {}, "not a PDF by its bytes"
-    if not has_content(path):
+    # `has_content` and `identify` open the file again themselves, so the
+    # window is still open here; a disappearance in either is still a
+    # disappearance and not a defect in the paper.
+    try:
+        empty = not has_content(path)
+    except FileNotFoundError as exc:
+        raise Vanished("disappeared while its text was being read") from exc
+    if empty:
         return {}, ("no readable text -- a scan filed silently becomes a paper "
                     "that cannot be quoted and looks complete")
     if forced_item:
         return {"item": forced_item}, "named with --item"
     if forced_key:
         return {"citekey": forced_key}, "named with --key"
-    msg, doi, how = identify(path)
+    try:
+        msg, doi, how = identify(path)
+    except FileNotFoundError as exc:
+        raise Vanished("disappeared while it was being identified") from exc
     if not msg:
         return {}, f"could not identify it ({how})"
     # The first-page title check inside `identify` has already run; nothing
@@ -367,7 +417,7 @@ def plan_record(path: Path, plan: dict) -> dict:
     this is the same file, and a replaced download can be either of those and
     not the same file.
     """
-    return {"md5": hashlib.md5(path.read_bytes()).hexdigest(),
+    return {"md5": hashlib.md5(read_file(path)).hexdigest(),
             "plan": dict(plan)}
 
 
@@ -408,7 +458,7 @@ def plan_departure(path: Path, plan: dict, approved: dict) -> str:
     was = approved.get(path.name)
     if was is None:
         return "not in the dry run -- it appeared afterwards"
-    now = hashlib.md5(path.read_bytes()).hexdigest()
+    now = hashlib.md5(read_file(path)).hexdigest()
     if was.get("md5") != now:
         return "its bytes have changed since the dry run"
     before, after = was.get("plan") or {}, dict(plan)
@@ -507,159 +557,168 @@ def main() -> int:
     handled: set[str] = set()
     recorded = {}
     for path in files:
-        plan, why = plan_one(args.out, path, args.key or "", args.item or "",
-                             doi_index, not args.no_create)
-        if sweep and not args.yes:
-            recorded[path.name] = plan_record(path, plan)
-        if args.yes and sweep:
-            drift = plan_departure(path, plan, approved)
-            if drift:
-                print(f"  ! {path.name}: {drift}; not filed")
-                skipped += 1
-                continue
-        if not plan:
-            print(f"  ! {path.name}: {why}")
-            skipped += 1
-            continue
-
-        citekey = plan.get("citekey", "")
-        item_key = plan.get("item", "")
-        if citekey:
-            item_key = zotero_key_for(args.out, citekey)
-            if not item_key:
-                print(f"  ! {path.name}: {citekey} has no zotero: entry in "
-                      "citekeys.json")
+        # ONE guard for the whole iteration, because the inbox file is
+        # read five times across it -- twice after a Zotero record may
+        # already have been created. `Vanished` is raised only by this
+        # script's own reads, so nothing a network failure does can be
+        # reported here as a file that went away.
+        try:
+            plan, why = plan_one(args.out, path, args.key or "", args.item or "",
+                                 doi_index, not args.no_create)
+            if sweep and not args.yes:
+                recorded[path.name] = plan_record(path, plan)
+            if args.yes and sweep:
+                drift = plan_departure(path, plan, approved)
+                if drift:
+                    print(f"  ! {path.name}: {drift}; not filed")
+                    skipped += 1
+                    continue
+            if not plan:
+                print(f"  ! {path.name}: {why}")
                 skipped += 1
                 continue
 
-        if plan.get("create"):
-            # Nothing exists to check the bytes against, so the duplicate test
-            # below is skipped for this branch alone -- a record created in this
-            # same loop iteration cannot already hold the file.
-            print(f"  {'+' if args.yes else 'would create'} a record for "
-                  f"{path.name}  [{why}]")
-            # Built in both modes, from the same function, so what a dry run
-            # shows is what a live run sends -- not a description of it.
-            item, dropped = record_for(plan["create"])
-            describe_item(item, dropped)
-            if not args.yes:
-                filed += 1
+            citekey = plan.get("citekey", "")
+            item_key = plan.get("item", "")
+            if citekey:
+                item_key = zotero_key_for(args.out, citekey)
+                if not item_key:
+                    print(f"  ! {path.name}: {citekey} has no zotero: entry in "
+                          "citekeys.json")
+                    skipped += 1
+                    continue
+
+            if plan.get("create"):
+                # Nothing exists to check the bytes against, so the duplicate test
+                # below is skipped for this branch alone -- a record created in this
+                # same loop iteration cannot already hold the file.
+                print(f"  {'+' if args.yes else 'would create'} a record for "
+                      f"{path.name}  [{why}]")
+                # Built in both modes, from the same function, so what a dry run
+                # shows is what a live run sends -- not a description of it.
+                item, dropped = record_for(plan["create"])
+                describe_item(item, dropped)
+                if not args.yes:
+                    filed += 1
+                    created += 1
+                    continue
+                item_key = create_item(z, item)
                 created += 1
-                continue
-            item_key = create_item(z, item)
-            created += 1
-            print(f"      created record {item_key}")
-        else:
-            data = path.read_bytes()
-            children = z.paged(f"items/{item_key}/children", quiet=True)
-            dup = already_attached(children, data)
-            if dup:
-                label = citekey or item_key
-                # Byte-identical to something the record already holds, so
-                # this file's work is done even though this run did not do
-                # it. Leaving it is what turns an inbox into a midden.
-                note = retire_filed(path, args.keep_inbox) if args.yes else ""
-                moved = args.yes and not args.keep_inbox and not note
-                print(f"  = {path.name}: already attached to {label} as {dup}"
-                      + ("; moved out of inbox/" if moved else ""))
+                print(f"      created record {item_key}")
+            else:
+                data = read_file(path)
+                children = z.paged(f"items/{item_key}/children", quiet=True)
+                dup = already_attached(children, data)
+                if dup:
+                    label = citekey or item_key
+                    # Byte-identical to something the record already holds, so
+                    # this file's work is done even though this run did not do
+                    # it. Leaving it is what turns an inbox into a midden.
+                    note = retire_filed(path, args.keep_inbox) if args.yes else ""
+                    moved = args.yes and not args.keep_inbox and not note
+                    print(f"  = {path.name}: already attached to {label} as {dup}"
+                          + ("; moved out of inbox/" if moved else ""))
+                    if note:
+                        print(f"      ! {note}")
+                    retired += bool(moved)
+                    handled.add(path.name)
+                    skipped += 1
+                    continue
+                n_existing = len(storage_attachments(children))
+                print(f"  {'+' if args.yes else 'would add'} {path.name} -> "
+                      f"{citekey or item_key} ({item_key}), attachment "
+                      f"{n_existing + 1}  [{why}]")
+                if not args.yes:
+                    filed += 1
+                    continue
+
+            data = read_file(path)
+
+            if args.local:
+                # DIGEST WITHOUT UPLOADING. The record is in Zotero -- that is what
+                # says "I found this paper at least once" -- and the bytes stay on
+                # this machine, because Zotero's storage will not hold ten thousand
+                # of them.
+                #
+                # It parks under the RECORD ID, not the citation key, even when a
+                # key is already known. A key is minted once by `assign_citekeys`
+                # and the refresh is the only thing that mints it; naming the file
+                # here for a record created forty seconds ago would mean this
+                # script deciding a key, which is the second authority
+                # `zotero_push.py` refuses to become. `promote_pending` renames it
+                # the moment the refresh has named the paper.
+                #
+                # COPIED, THEN RETIRED, never moved directly: `retire_filed` is
+                # what takes the original out of inbox/, and it must not run until
+                # the store copy is readable. The order here is the same rule as
+                # "only after the upload is confirmed" below -- the file does not
+                # leave the one place it is until it is somewhere else.
+                # A paper whose key is ALREADY minted skips the pending step
+                # entirely and lands at its final name. The pending area exists for
+                # the one case that needs it -- a record so new that no refresh has
+                # named it -- and routing a known key through it would mean a
+                # rename nobody needed and a window where the file is under a name
+                # no reader would look for.
+                if citekey:
+                    store = pdf_store()
+                    store.mkdir(parents=True, exist_ok=True)
+                    target = store / f"{citekey}.pdf"
+                else:
+                    pending = pending_store()
+                    pending.mkdir(parents=True, exist_ok=True)
+                    target = pending / store_pending_name(qualify(item_key, "zotero"))
+                if target.exists() and target.read_bytes() == data:
+                    print(f"      already in the local store as {target.name}")
+                elif target.exists():
+                    print(f"      ! {target.name} is already pending with different "
+                          "bytes -- not overwritten, resolve by hand")
+                    skipped += 1
+                    continue
+                else:
+                    target.write_bytes(data)
+                    print(f"      kept {len(data):,} bytes locally as {target}")
+                    if citekey:
+                        print(f"      NOT uploaded to Zotero. The next refresh "
+                              f"extracts it; promote it later with "
+                              f"`zotero_inbox.py --key {citekey} {target}`")
+                    else:
+                        print(f"      NOT uploaded to Zotero. Run a refresh to name "
+                              f"and extract it; promote it later with "
+                              f"`zotero_inbox.py --key <citekey> "
+                              f"{pdf_store()}/<citekey>.pdf`")
+                filed += 1
+                handled.add(path.name)
+                note = retire_filed(path, args.keep_inbox)
                 if note:
                     print(f"      ! {note}")
-                retired += bool(moved)
-                handled.add(path.name)
-                skipped += 1
-                continue
-            n_existing = len(storage_attachments(children))
-            print(f"  {'+' if args.yes else 'would add'} {path.name} -> "
-                  f"{citekey or item_key} ({item_key}), attachment "
-                  f"{n_existing + 1}  [{why}]")
-            if not args.yes:
-                filed += 1
-                continue
-
-        data = path.read_bytes()
-
-        if args.local:
-            # DIGEST WITHOUT UPLOADING. The record is in Zotero -- that is what
-            # says "I found this paper at least once" -- and the bytes stay on
-            # this machine, because Zotero's storage will not hold ten thousand
-            # of them.
-            #
-            # It parks under the RECORD ID, not the citation key, even when a
-            # key is already known. A key is minted once by `assign_citekeys`
-            # and the refresh is the only thing that mints it; naming the file
-            # here for a record created forty seconds ago would mean this
-            # script deciding a key, which is the second authority
-            # `zotero_push.py` refuses to become. `promote_pending` renames it
-            # the moment the refresh has named the paper.
-            #
-            # COPIED, THEN RETIRED, never moved directly: `retire_filed` is
-            # what takes the original out of inbox/, and it must not run until
-            # the store copy is readable. The order here is the same rule as
-            # "only after the upload is confirmed" below -- the file does not
-            # leave the one place it is until it is somewhere else.
-            # A paper whose key is ALREADY minted skips the pending step
-            # entirely and lands at its final name. The pending area exists for
-            # the one case that needs it -- a record so new that no refresh has
-            # named it -- and routing a known key through it would mean a
-            # rename nobody needed and a window where the file is under a name
-            # no reader would look for.
-            if citekey:
-                store = pdf_store()
-                store.mkdir(parents=True, exist_ok=True)
-                target = store / f"{citekey}.pdf"
-            else:
-                pending = pending_store()
-                pending.mkdir(parents=True, exist_ok=True)
-                target = pending / store_pending_name(qualify(item_key, "zotero"))
-            if target.exists() and target.read_bytes() == data:
-                print(f"      already in the local store as {target.name}")
-            elif target.exists():
-                print(f"      ! {target.name} is already pending with different "
-                      "bytes -- not overwritten, resolve by hand")
-                skipped += 1
-                continue
-            else:
-                target.write_bytes(data)
-                print(f"      kept {len(data):,} bytes locally as {target}")
-                if citekey:
-                    print(f"      NOT uploaded to Zotero. The next refresh "
-                          f"extracts it; promote it later with "
-                          f"`zotero_inbox.py --key {citekey} {target}`")
                 else:
-                    print(f"      NOT uploaded to Zotero. Run a refresh to name "
-                          f"and extract it; promote it later with "
-                          f"`zotero_inbox.py --key <citekey> "
-                          f"{pdf_store()}/<citekey>.pdf`")
+                    retired += not args.keep_inbox
+                continue
+
+            # A record with no citation key yet has nothing to name the file after,
+            # so it keeps the name the human downloaded it under. The next refresh
+            # archives it under the stem, and zotero_attach.py can rename it later;
+            # inventing a key here would be a second authority for the one thing
+            # that must have exactly one.
+            fname = f"{citekey}.pdf" if citekey else path.name
+            att = create_attachment(z, item_key, fname, "application/pdf")
+            auth = writer.authorize(att, fname, data, int(path.stat().st_mtime * 1000))
+            if not auth.get("exists"):
+                writer.put_bytes(auth, data)
+                writer.register(att, auth["uploadKey"])
             filed += 1
+            print(f"      uploaded {len(data):,} bytes as {att}")
+            # Only after the upload is confirmed. A move before this point would
+            # take the file out of reach of a retry.
             handled.add(path.name)
             note = retire_filed(path, args.keep_inbox)
             if note:
                 print(f"      ! {note}")
             else:
                 retired += not args.keep_inbox
-            continue
-
-        # A record with no citation key yet has nothing to name the file after,
-        # so it keeps the name the human downloaded it under. The next refresh
-        # archives it under the stem, and zotero_attach.py can rename it later;
-        # inventing a key here would be a second authority for the one thing
-        # that must have exactly one.
-        fname = f"{citekey}.pdf" if citekey else path.name
-        att = create_attachment(z, item_key, fname, "application/pdf")
-        auth = writer.authorize(att, fname, data, int(path.stat().st_mtime * 1000))
-        if not auth.get("exists"):
-            writer.put_bytes(auth, data)
-            writer.register(att, auth["uploadKey"])
-        filed += 1
-        print(f"      uploaded {len(data):,} bytes as {att}")
-        # Only after the upload is confirmed. A move before this point would
-        # take the file out of reach of a retry.
-        handled.add(path.name)
-        note = retire_filed(path, args.keep_inbox)
-        if note:
-            print(f"      ! {note}")
-        else:
-            retired += not args.keep_inbox
+        except Vanished as exc:
+            print(f"  ! {path.name}: {exc}")
+            skipped += 1
 
     print(f"\n{'filed' if args.yes else 'would file'}: {filed}, "
           f"records {'created' if args.yes else 'to create'}: {created}, "

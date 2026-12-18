@@ -57,6 +57,43 @@ has read and found something it could not place. So its absence is silence, not
 a clean bill of health. A paper whose argument turns on a Greek letter is worth
 checking against the PDF if its extract predates the fix.
 
+### `symbol_font:` — characters that stand for other characters
+
+A different failure, and the more dangerous of the two, because it leaves no
+gap. Some publishers store a Symbol font's glyph slots as the **Latin
+characters that share them**, so the equation
+
+```
+ΔG_app = −RT ln K_app
+```
+
+extracts as `DGapp ¼ 2RTlnKapp` — a capital `D` for Δ, `¼` for `=`, and a
+digit `2` for the minus sign. That reads as a coefficient of two. Nothing is
+missing, the prose around it is perfect English, and `ocr:` says `false`.
+Every extraction route sees the same bytes — `pdftotext` and PyMuPDF agree
+exactly — so there is no second reader to disagree and no repair to make.
+
+An extract where this is suspected carries the evidence in its front matter
+and a banner above the body:
+
+```
+symbol_font: 33 look-alike(s) (¼ Þ ð þ); 3 D-for-delta token(s) (DGaa, DGapp, DGflank)
+```
+
+**Nothing is substituted.** What each character stands for varies by font:
+measured across this library, `Þ` is a close bracket in `Hessa2005Recognition`
+and `≠` in `Aharoni1997Detection`. The flag tells you to render the page; it
+does not claim to know what the page says.
+
+As with `symbols:`, **absence means not assessed.** Measured on 2026-12-18,
+559 of 2,920 extracts (19%) trip this test, and none of them carries the line
+yet — the flag is written when an extract is produced, and a refresh does not
+re-read an attachment whose bytes have not changed. It is also not a Nature
+problem: 16 of the 559 are Nature, and the rest are Biophysical Journal,
+Polymer, PNAS, J. Chem. Phys., Phys. Rev. E and three dozen others. Treat any
+equation, inequality, sign or Greek letter in an extract as unverified until
+you have looked at the page, whatever the front matter says.
+
 On Cameron's library the middle one is empty: the archive was a transit buffer
 for the migration between backends and was deleted on 2026-10-02 once every
 attachment had been verified present in Zotero. So in practice a miss goes to

@@ -4457,6 +4457,46 @@ here, absent-meaning-clean would fail toward "this extract is verified".
 No re-extraction was run. Affected extracts are repaired whenever a refresh
 next reads them, which is Cameron's call and a separate decision.
 
+### A character that is present and lying, and a file that stops existing — 0.58.0
+
+Two unrelated reports from `library` on 2026-12-18, one afternoon's filing.
+
+**The mirror image of 0.57.0's deleted Greek, and worse.** Some publishers
+store a Symbol font's glyph slots as the Latin characters that share them, so
+ΔG_app = −RT ln K_app extracts as `DGapp ¼ 2RTlnKapp` — a coefficient of two,
+in grammatical English, under `ocr: false`, with nothing missing. The
+garbled-layer detector cannot see this class by construction: pdftotext returns
+byte-identical output, because the mangling is in the PDF rather than in any
+extractor, and two routes agreeing is not verification.
+
+Nothing is repaired. The table is font-specific — `Þ` is a close bracket in
+`Hessa2005Recognition` and `≠` in `Aharoni1997Detection`, and `¼` is a real
+one-quarter in `Bailey1967Crystal` — and there is no second reader to arbitrate,
+so a substitution would write a guess into the artifact that outlives the PDF.
+A `symbol_font:` line and a banner carry the evidence instead, and send the
+reader to the rendered page.
+
+Two corrections to the report, both from measuring. Its proposed gate — "the
+extract contains zero Greek" — had to be dropped: `Moreno2006Membranotropic`,
+offered as a should-NOT-fire fixture on the strength of its 18 Greek
+characters, is affected (`%ðPhospholipid mixingÞ ¼ Ft F0 100`); those alphas
+are a lipid abbreviation list in a different font. And it is not a Nature
+problem. The census it asked for: **559 of 2,920 extracts, 19%**, 16 of them
+Nature and the rest Biophysical Journal, Polymer, PNAS, J. Chem. Phys. and
+three dozen more. None carries the line yet — `harvest_attachments` skips an
+unchanged attachment, so no ordinary refresh will write it. The list is in
+`offprint-symbol-font-census-20261218.tsv`; repairing them is a whole-library
+run and Cameron's call.
+
+**And a file that disappears mid-run took the run with it.** `inbox/` is
+replicated, a deletion from a laptop landed between the directory listing and
+the read, and an unhandled `FileNotFoundError` discarded 8 correct
+identifications and the plan they belonged in. One guard now wraps the whole
+loop iteration — the file is read five times across one, twice after a record
+may already exist — raising a private `Vanished` rather than catching `OSError`
+at the loop, because `requests`' exceptions inherit from `OSError` and a
+network failure reported as a vanished file is a comfortable lie.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

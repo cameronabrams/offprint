@@ -1154,6 +1154,71 @@ is safe. A loss flag defaulting to "clean" would fail toward "this extract is
 verified", which is the dangerous direction — so it does not get a default at
 all.
 
+## A character that is present and lying is worse than one that is missing
+
+The section above is about a Greek letter deleted on the way out, which leaves
+a hole: *"ligated the -carboxylate"*. This is its mirror image and the more
+expensive of the two. Some publishers store a Symbol font's glyph slots as the
+**Latin characters that share them**, so ΔG_app = −RT ln K_app extracts as
+`DGapp ¼ 2RTlnKapp` — a capital `D` for Δ, `¼` for `=`, and a digit `2` for
+the minus. A coefficient of two, in grammatical English, under `ocr: false`,
+with nothing missing and nothing to notice. `library` found it on 2026-12-18
+in two Nature papers while reading an equation.
+
+**The garbled-layer detector cannot see this class, by construction.** That
+detector works by re-reading a suspect page with pdftotext and comparing; here
+pdftotext returns byte-identical output, because the mangling is not introduced
+by any extractor. It is in the PDF. Two routes agree, and agreement between two
+copies is not verification — which is this repo's oldest lesson, arriving in a
+new place.
+
+**Nothing is repaired, and that is the decision to keep.** The substitution
+table is font-specific exactly as the raw codes above it are: measured across
+this library, `Þ` is a close bracket in `Hessa2005Recognition` and `≠` in
+`Aharoni1997Detection`, and `¼` is a genuine one-quarter in
+`Bailey1967Crystal`'s anisotropic temperature factor. Nor is there a second
+reader to arbitrate. A substitution here would write a guess into the artifact
+that outlives the PDF, which is the thing the Greek work above refused to do
+with four codepoints it could not corroborate.
+
+So `symbol_font:` is a flag and a banner, carrying the **evidence** rather than
+a verdict — `33 look-alike(s) (¼ Þ ð þ); 3 D-for-delta token(s)`. Three routes,
+reported separately, because a flag resting on one `DHvap` is weaker than one
+resting on 33 look-alikes and a reader who cannot see which fired cannot tell
+those apart. It is a **separate key from `symbols:`**, not a second meaning for
+it: `symbols:` is what the extraction RUN could not map, this is what is
+visibly wrong with the BODY, and a re-extraction under a newer version can
+clear the first and will never clear the second.
+
+**The proposed gate was "the extract contains zero Greek", and it had to be
+dropped.** `library` offered `Moreno2006Membranotropic` as a should-NOT-fire
+fixture on the strength of its 18 Greek characters. Those are alphas in a lipid
+abbreviation list, set in a different font; the equations in the same file read
+`%ðPhospholipid mixingÞ ¼ Ft F0 100`. The paper is affected. A Greek gate goes
+silent on exactly the partially-mangled file, which is the expensive direction,
+and the fixture is in `test_mirror.py` for that reason — as is the other
+direction, two papers with no Greek at all that must stay silent.
+
+The `D`-for-Δ route needed the same care. Its false positives are
+stereochemistry prefixes whose hyphen `clean_page_text`'s line-join ate:
+`D-\nGlu` becomes `DGlu`. They are excluded **on evidence from the file** —
+if the extract spells `D-<suffix>` anywhere, the joined form is that word —
+rather than by a list of residue names, which would need maintaining and would
+be wrong for the next sugar. Measured, that one test removes every one of them
+and keeps every `DGapp`.
+
+**`symbol_font_suspect` is a pure function of the BODY, and that is the
+property to preserve.** It needs no PDF, so an extract already on disk can be
+judged without bytes this library mostly no longer has. That matters because
+of the usual trap: `harvest_attachments` skips an attachment whose filehash has
+not changed, so **no existing extract will ever grow this line from an ordinary
+refresh** — the same freeze that kept 2,857 extracts naming a retired backend.
+Measured 2026-12-18, that is **559 of 2,920 extracts, 19%**, and the list is in
+`offprint-symbol-font-census-20261218.tsv`. It is also not a Nature problem:
+16 of the 559 are Nature and the rest are Biophysical Journal, Polymer, PNAS,
+J. Chem. Phys., Phys. Rev. E and three dozen more. Repairing them is a
+whole-library run and therefore Cameron's call, not this repo's.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in
@@ -1193,6 +1258,28 @@ whole defect was a frightening message attached to work that was done. The
 was foreseen and that reporting it was mistaken for handling it. A test patches
 `os.rename` *and* `os.replace`, because patching only the first leaves the
 defective line passing on a single-filesystem machine.
+
+**A file in the inbox can also stop existing mid-run**, and until 2026-12-18
+that took the whole run with it. `inbox/` is in the Syncthing tree and the
+documented workflow is that Cameron drops papers into it from whichever machine
+he is on while an agent works, so the directory is mutable for the entire
+length of a run — including the ~20 s it spends listing 2,800 Zotero items. A
+deletion propagated from a laptop landed in that window, `plan_one`'s
+`read_bytes` raised an unhandled `FileNotFoundError`, and **8 correctly
+identified PDFs and the plan they belonged in were thrown away** with the file
+that went. A dry run that dies partway is also indistinguishable by its exit
+status from one that found nothing to do.
+
+Three things about the repair. The guard is **one `try` around the whole loop
+iteration**, not around the read that happened to produce the traceback: the
+inbox file is read five times across an iteration, twice of them after a Zotero
+record may already have been created. It raises a private `Vanished` rather
+than catching `OSError` at the loop, because **`requests`' exceptions inherit
+from `OSError`** and the loop talks to Zotero — a blanket catch would report a
+network failure as a file that disappeared, which is the "a message must not
+assert a cause its test did not check" rule, in the one place where the wrong
+cause would also be reassuring. And a vanished file gets **no entry in
+`inbox-plan.json`**: it was not approved, because it was not there.
 
 And the run says what it LEFT, by name. `skipped: 2` on a clean run reads as
 two things that failed; a leftover is only obviously deliberate if the run
