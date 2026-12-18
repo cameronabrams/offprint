@@ -1197,6 +1197,25 @@ positives to gain about four — `Yang2013Curing`, `Zimmerman2017Direct`,
 it is written down here so the next reader does not "complete" the character
 set and lose the precision that makes the flag worth reading.
 
+**And the characters a reader learns from one paper must not be carried to
+the next.** `library` made the point on 2026-12-18 with the sharpest example
+in the library. The Hessa papers put a digit `2` where the minus sign belongs
+(`DGapp ¼ 2RTlnKapp`). In `Berendsen1995Gromacs`, `V(r) = ½kb(r -- b) 2` is
+½k_b(r − b)² — the minus is the `--`, the `½` is one-half, and the trailing
+`2` is a superscript that lost its formatting, which happens in every extract
+ever written and is not a substitution at all. That file holds zero
+look-alikes and the flag correctly stays silent on it; a reader applying the
+Hessa table there turns an exponent into a coefficient.
+
+Worse, the ambiguity is not only between files. `Gangupomu2010All` reads
+`exp ( ½xi xiðt0Þ2 2d2 xi )` for exp(−[xᵢ − xᵢ(t₀)]²/2δ²), so inside **one**
+mangled expression `½` is an open bracket, the first `2` is an exponent, the
+second is a literal two, and the minus is simply gone. This is why the flag
+reports evidence and never a mapping, and why the banner says in so many
+words that no mapping is implied: a per-file table would be read as a
+per-library one, which is how a tool that warns correctly still produces a
+wrong answer.
+
 So `symbol_font:` is a flag and a banner, carrying the **evidence** rather than
 a verdict — `33 look-alike(s) (¼ Þ ð þ); 3 D-for-delta token(s)`. Three routes,
 reported separately, because a flag resting on one `DHvap` is weaker than one
