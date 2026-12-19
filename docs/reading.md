@@ -114,6 +114,51 @@ Unknown keys, cache hits and archived papers are all handled before any network
 call, so a typo never reaches an account.
 
 
+### `columns:` — pages whose lines were read out of order
+
+Some two-column papers come out of PyMuPDF with the two columns alternating
+**line by line**, so a sentence breaks off and resumes in the other column.
+The weld is usually mid-word, and the result is grammatical English that no
+page actually says. Nothing is missing, nothing looks broken, and a phrase
+search answers confidently and wrongly. `text/WILK1996Glycoprotein.md` read
+that way until 2026-12-19.
+
+From offprint 0.60.0 the extractor detects it from the page's own geometry
+and re-cuts the page at its gutter. The front matter then says so:
+
+```
+columns: 5 page(s) re-cut into column order
+```
+
+That line is good news. It means those pages read correctly and that their
+text differs from whatever an older extract of the same PDF held — worth
+knowing if you are comparing two extracts, and nothing more.
+
+The other half is the warning:
+
+```
+columns: 1 page(s) re-cut into column order; 2 page(s) read out of column order and NOT repaired
+```
+
+An extract with a `NOT repaired` count carries a banner above the body.
+**Single words on those pages are sound and the page markers are sound; any
+phrase that crosses a line break may not be.** Read the page —
+`get_pdf.py <citekey>` — before quoting anything from such a file.
+
+**No line at all means NOT ASSESSED**, exactly as for `symbols:`. Every
+extract written before 0.60.0 lacks it, and some of those are interleaved: a
+measurement over the 261 cached PDFs found 14 affected, and the library holds
+2,929 extracts against PDFs that are mostly no longer on disk. The check
+needs the PDF's geometry, so an existing extract cannot be swept for this the
+way `symbol_font:` was — only a re-extraction can answer it.
+
+Two things it does not cover, both found in the same report and both still
+open: a page that misplaces whole lines without ever putting two columns side
+by side (`Georjon1997Molecular`'s abstract), and a running head or
+corresponding-author footnote spliced into the middle of a body sentence
+(`Salzwedel1993Expression`, `Kinloch2002Toughening`).
+
+
 ## What a paper cites
 
 ```

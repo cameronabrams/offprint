@@ -4526,6 +4526,63 @@ is not a sentence that went stale — it was false on its first run, in a line
 saved into a log. Repaired to an instruction in 0.59.1 before the deletion, so
 the recoverable copy does not carry it.
 
+### The right characters in the wrong order — 0.60.0
+
+`library` filed it on 2026-12-19: `text/WILK1996Glycoprotein.md` alternates
+the two typeset columns line by line, welding *"measured in a single"* onto
+*"mutations have clearly demonstrated"*, so not one sentence in the file can
+be quoted. They found it because `finding.py` refused every quote taken off
+the rendered page — the check doing its job on an input nobody designed it for.
+
+**The gate that exists could not see it and no successor to it could.**
+`page_is_garbled` and `shift_encoded` test characters; this page is 100%
+letters, correctly spelled, properly spaced and the right length. The one
+thing wrong with it is the order.
+
+`page.get_text("text", sort=True)` was the suggested starting point and does
+nothing: it sorts blocks, and PyMuPDF has already put both columns in one
+block spanning the full page. **The fallback already wired in would have been
+worse than nothing** — on `Jones1983Proton` page 4 it is pdftotext that
+interleaves the columns and PyMuPDF that reads them correctly, so trusting
+the second reader trades one paper's defect for another's.
+
+So the repair is geometric and needs no second reader: the lines carry their
+own boxes, a page is judged by how often two lines PRINTED side by side are
+EMITTED one after the other, and a page that fails is re-cut at its own
+gutter. Only prose-length lines are judged — tables and axis labels sit side
+by side legitimately, and counting them put the false-positive rate at 40%
+over 1,052 cached pages against zero with the filter. The threshold sits in a
+measured gap: clean pages top out at 0.14, affected ones start at 0.25.
+
+**14 of the 261 cached PDFs have a page over the gate, and nine of them are
+papers `library`'s census could not see** — Cell, Structure, Neuron,
+Molecular Cell, EMBO J, cached under DOI-shaped names rather than citekeys,
+firing on nearly every page. Ten bodies change and 251 of the 261 come out
+byte-identical to 0.59.1. Both refusals fire on real pages: three title pages
+have no gutter to cut at, and `Georjon1997Effects` page 9 fails the self-check
+at 0.08 against a ceiling of 0.05. Those pages keep their text and get a
+banner saying the sentences on them may be spliced.
+
+Two things it does NOT do, both named rather than quietly left out.
+`Georjon1997Molecular`, the sixth paper in the report, misplaces whole lines
+without ever putting two columns side by side; the milder class in the same
+report — a running head or a corresponding-author footnote spliced into a
+sentence — is the same shape. Neither is fixed.
+
+**And the first version of the counting was a false report.** Three Cell
+Press papers announced eleven, nine and seven re-cut pages apiece whose
+bodies had not moved a byte: the symbol-font path had overwritten every one
+of those pages with pdftotext's reading afterwards. The run carries page
+numbers now and drops a page when something later replaces it — the same rule
+`symbolsweep.py` broke on its way out, caught this time by comparing against
+0.59.1 over the whole cache rather than by a reader noticing.
+
+**Nothing reaches the extracts already on disk.** `EXTRACT_RULES` goes to 4,
+which marks them, and that is all: the flag is a function of the page's
+geometry, so unlike `symbol_font:` it cannot be swept into existing files —
+it needs the PDF, and the mirror holds 261 against 2,929 extracts.
+Re-extraction is the only route, and it belongs to the library session.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

@@ -441,7 +441,7 @@ def main():
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    body, pages, chars, content, _pf, note, _sym = mm.extract_pdf_text(pdf_bytes)
+    body, pages, chars, content, _pf, note, _sym, _col = mm.extract_pdf_text(pdf_bytes)
     check(pages == 2, f"page count read ({pages})")
     check("<!-- p. 1 -->" in body and "<!-- p. 2 -->" in body, "page markers emitted")
     check("catalysis efficiency" in body, "hyphenation across a line break repaired")
@@ -449,7 +449,8 @@ def main():
 
     scan = pymupdf.open()
     scan.new_page()  # a page with no text layer, as a scan would be
-    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _ = mm.extract_pdf_text(scan.tobytes())
+    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _ = \
+        mm.extract_pdf_text(scan.tobytes())
     scan.close()
     check(empty_chars < mm.MIN_CHARS_PER_PAGE * max(empty_pages, 1),
           f"textless page falls under the scan threshold ({empty_chars} chars)")
@@ -463,7 +464,8 @@ def main():
     for _ in range(29):
         page = stamped.new_page()
         page.insert_text((72, 72), stamp, fontsize=9)
-    st_body, st_pages, st_chars, st_content, st_frac, _, _ = mm.extract_pdf_text(stamped.tobytes())
+    st_body, st_pages, st_chars, st_content, st_frac, _, _, _ = \
+        mm.extract_pdf_text(stamped.tobytes())
     stamped.close()
     check(st_chars >= mm.MIN_CHARS_PER_PAGE * st_pages,
           f"stamped scan clears the raw threshold, as the real one did ({st_chars})")
@@ -478,7 +480,8 @@ def main():
         page.insert_textbox(pymupdf.Rect(72, 90, 420, 700),
                             (f"Section {n} discusses the integrator in detail. " * 12),
                             fontsize=9)
-    r_body, r_pages, r_chars, r_content, r_frac, _, _ = mm.extract_pdf_text(real.tobytes())
+    r_body, r_pages, r_chars, r_content, r_frac, _, _, _ = \
+        mm.extract_pdf_text(real.tobytes())
     real.close()
     check(r_content > mm.MIN_CHARS_PER_PAGE * r_pages,
           f"paper with a running head stays readable ({r_content} content chars)")
@@ -504,23 +507,178 @@ def main():
     # fallback; the page nobody can read is dropped, marker and all.
     orig_get = pymupdf.Page.get_text
     def soup_page_two(self, *a, **k):
-        return soup if self.number == 1 else orig_get(self, *a, **k)
+        # Only the "text" call is garbled. The seam has to answer "dict" for
+        # real, because `page_lines` asks for the page's geometry and a stub
+        # that returns a string to every question is not a page.
+        want = a[0] if a else k.get("option", "text")
+        if self.number == 1 and want == "text":
+            return soup
+        return orig_get(self, *a, **k)
     pymupdf.Page.get_text = soup_page_two
     try:
         good = "The fallback read this page properly and at length. " * 10
-        b1, p1, c1, k1, _f1, n1, _s1 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", good])
+        b1, p1, c1, k1, _f1, n1, _s1, _c1 = mm.extract_pdf_text(
+            pdf_bytes, fallback=lambda d: ["", good])
         check("fallback read this page" in b1 and ",   , ," not in b1,
               "a garbled page is replaced by the fallback's reading")
         check("re-read with pdftotext" in n1, f"repair is noted ({n1!r})")
-        b2, p2, c2, k2, _f2, n2, _s2 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: None)
+        b2, p2, c2, k2, _f2, n2, _s2, _c2 = mm.extract_pdf_text(
+            pdf_bytes, fallback=lambda d: None)
         check("<!-- p. 2 -->" not in b2 and "<!-- p. 1 -->" in b2,
               "an unrepairable garbled page is dropped, marker and all")
         check("dropped" in n2, f"drop is noted ({n2!r})")
-        b3, *_, n3, _s3 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", soup])
+        b3, *_, n3, _s3, _c3 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", soup])
         check("<!-- p. 2 -->" not in b3 and "dropped" in n3,
               "a fallback that is garbled too does not rescue the page")
     finally:
         pymupdf.Page.get_text = orig_get
+
+    print("\nTwo columns read line by line, and the page put back in order")
+    # library, 2026-12-19: text/WILK1996Glycoprotein.md welds the two typeset
+    # columns together line by line -- "...measured in a single" + "mutations
+    # have clearly demonstrated..." -- so not one sentence in the file can be
+    # quoted, and it reads as plausible prose. The garble gate cannot see it
+    # BY CONSTRUCTION: the page is 100% letters and the order is what is wrong.
+
+    def row(x0, y, text, width=200.0):
+        return ((x0, y, x0 + width, y + 10.0), text)
+
+    LEFT = ["Packed bed reactors show high conversion when the",
+            "feed is preheated, and the selectivity falls away",
+            "above six hundred kelvin in every run we recorded,",
+            "and a second effect appears once the bed is diluted",
+            "with inert spheres, as the next section reports. A",
+            "hot spot moves toward the outlet as that happens,",
+            "which the one dimensional model does not capture."]
+    RIGHT = ["Transport limitations dominate the behavior of the",
+             "bed at the highest flow rates examined here, and the",
+             "measured profiles agree with the one dimensional",
+             "model to within the scatter of the thermocouples",
+             "placed along the axis of the tube during each run.",
+             "No further correction was applied to the values as",
+             "they are reported in the table of the next section."]
+    inorder = ([row(60, 100 + 14 * i, t) for i, t in enumerate(LEFT)]
+               + [row(320, 100 + 14 * i, t) for i, t in enumerate(RIGHT)])
+    mixed = [ln for pair in zip(inorder[:len(LEFT)], inorder[len(LEFT):])
+             for ln in pair]
+
+    check(mm.side_by_side_rate(inorder)[0] == 0.0,
+          "a two-column page read a column at a time scores zero")
+    check(mm.side_by_side_rate(mixed)[0] >= mm.COLUMN_INTERLEAVE_RATE,
+          f"and read line by line it scores {mm.side_by_side_rate(mixed)[0]:.2f}")
+    check(mm.interleaved(mixed) and not mm.interleaved(inorder),
+          "which is the gate, both directions")
+
+    # THE FALSE POSITIVE THE THRESHOLD IS NOT PROTECTING AGAINST. Table cells
+    # and axis labels sit side by side and are emitted side by side, correctly.
+    # Counting them took the gate's false-positive rate over 1,052 cached pages
+    # from 40% to zero; the prose-length filter is what removes them, so a
+    # table must be judged on no pairs at all rather than on a low rate.
+    table = [ln for i in range(8)
+             for ln in (row(60, 100 + 14 * i, f"sample {i}", 40.0),
+                        row(320, 100 + 14 * i, f"{i}.84 +/- 0.0{i}", 40.0))]
+    rate, judged = mm.side_by_side_rate(table)
+    check(judged == 0 and not mm.interleaved(table),
+          f"a two-column TABLE is judged on no pairs, not on a rate ({judged})")
+
+    # The repair.
+    fixed = mm.recut_columns(mixed, 0.0, 612.0)
+    check(fixed is not None, "an interleaved page is re-cut")
+    check(sorted(t for _, t in fixed) == sorted(t for _, t in mixed),
+          "every line goes out exactly once -- none lost, none duplicated")
+    check([t for _, t in fixed] == LEFT + RIGHT,
+          "left column whole, then right, each top to bottom")
+    check(mm.side_by_side_rate(fixed)[0] == 0.0,
+          "and the re-cut page scores zero on the test that condemned it")
+    check(mm.recut_columns(inorder, 0.0, 612.0) is None,
+          "a page that reads correctly is left ALONE, not re-rendered")
+
+    # A line crossing the gutter is a band boundary, not a column member. The
+    # text under a full-width figure caption does not continue the column
+    # above it, so pulling it up would weld two unrelated paragraphs -- the
+    # defect this whole section is about, reintroduced by the repair.
+    banded = ([row(60, 100, LEFT[0]), row(320, 100, RIGHT[0]),
+               row(60, 114, LEFT[1]), row(320, 114, RIGHT[1])]
+              + [row(60, 140, "Figure 3. Conversion against bed temperature "
+                              "for each of the dilution ratios studied.", 480.0)]
+              + [row(60, 170, LEFT[2]), row(320, 170, RIGHT[2]),
+                 row(60, 184, LEFT[3]), row(320, 184, RIGHT[3])])
+    # `column_order` directly: band handling is its job, and the gate in
+    # `recut_columns` needs more prose pairs than a fixture this size has.
+    banded_out = [t for _, t in mm.column_order(banded, 306.0)]
+    check(banded_out[:4] == [LEFT[0], LEFT[1], RIGHT[0], RIGHT[1]],
+          "the band above the caption is re-cut within itself")
+    check(banded_out[4].startswith("Figure 3."),
+          "the full-width line stays where it is")
+    check(banded_out[5:] == [LEFT[2], LEFT[3], RIGHT[2], RIGHT[3]],
+          "and nothing from below the caption is pulled above it")
+
+    # A repair that does not repair is not applied. Three columns share no one
+    # gutter, so whichever is chosen leaves the other two interleaved -- and
+    # the function must return None rather than a differently wrong order.
+    thirds = [ln for i in range(6)
+              for ln in (row(40, 100 + 14 * i, LEFT[i % len(LEFT)], 150.0),
+                         row(220, 100 + 14 * i, RIGHT[i % len(RIGHT)], 150.0),
+                         row(400, 100 + 14 * i, LEFT[(i + 2) % len(LEFT)], 150.0))]
+    check(mm.interleaved(thirds), "a three-column page trips the gate")
+    check(mm.recut_columns(thirds, 0.0, 612.0) is None,
+          "and is refused rather than shuffled into another wrong order")
+
+    # End to end, on a PDF whose content stream really does alternate.
+    col = pymupdf.open()
+    cp = col.new_page()
+    cp.insert_text((60, 80), "Table 2 Conversion and selectivity by dilution",
+                   fontsize=9)
+    for i in range(len(LEFT)):
+        cp.insert_text((60, 110 + 14 * i), LEFT[i], fontsize=9)
+        cp.insert_text((320, 110 + 14 * i), RIGHT[i], fontsize=9)
+    col_bytes = col.tobytes(); col.close()
+    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols = mm.extract_pdf_text(col_bytes)
+    check("feed is preheated" in cbody and "Transport limitations" in cbody,
+          "the interleaved PDF still carries all its text")
+    check(cbody.index("as the next section reports")
+          < cbody.index("Transport limitations"),
+          "and the left column is now whole before the right one begins")
+    check(ccols == (1, 0), f"the run reports one page re-cut ({ccols})")
+    plain_cols = mm.extract_pdf_text(pdf_bytes)[7]
+    check(plain_cols == (0, 0),
+          "an ordinary PDF reports nothing, so the line stays off its extract")
+
+    # A page can be re-cut and then REPLACED, because the symbol-font path
+    # swaps in pdftotext's reading of the whole page. The re-cut text is then
+    # not what shipped, so the run must not claim it: three Cell Press papers
+    # in the cache reported eleven, nine and seven re-cut pages apiece whose
+    # bodies had not moved a byte.
+    both = pymupdf.open()
+    bp = both.new_page()
+    bp.insert_text((60, 80), "Table 2 Conversion and selectivity by dilution",
+                   fontsize=9)
+    for i in range(len(LEFT)):
+        bp.insert_text((60, 110 + 14 * i), LEFT[i], fontsize=9)
+        bp.insert_text((320, 110 + 14 * i), RIGHT[i], fontsize=9)
+    bp.insert_text((60, 240), "the \x01-carboxylate of the mutant", fontsize=9)
+    both_bytes = both.tobytes(); both.close()
+    bcols = mm.extract_pdf_text(
+        both_bytes, fallback=lambda d: ["pdftotext read this page instead"])[7]
+    check(bcols == (0, 0),
+          f"a re-cut page the symbol path then overwrote is not reported ({bcols})")
+
+    # The front matter, and which half of it earns a banner.
+    d_recut = mm.text_document(DOCS[0], "K", "body", 1, 4, columns=(3, 0))
+    d_split = mm.text_document(DOCS[0], "K", "body", 1, 4, columns=(1, 2))
+    d_none = mm.text_document(DOCS[0], "K", "body", 1, 4)
+    check("columns: 3 page(s) re-cut into column order" in d_recut,
+          "a re-cut extract says so in its front matter")
+    check("columns:" not in d_none,
+          "and an extract with nothing to report has no line -- absent means "
+          "NOT ASSESSED, as for symbols:")
+    check("NOT repaired" in d_split and "interleave two typeset columns" in d_split,
+          "an UNREPAIRED page earns the banner as well as the line")
+    check("interleave two typeset columns" not in d_recut,
+          "a successfully re-cut one does not -- a warning that fires when "
+          "nothing is wrong is the minted-key alarm again")
+    check("2 pages of this file" in d_split,
+          "the banner says how many pages it is about")
 
     print("\nSymbol-font Greek is recovered, not silently deleted")
     # library, 2026-12-17: text/Bellais2006Aslfm.md read "ligated the
@@ -547,7 +705,7 @@ def main():
                                "ligated the \x01-carboxylate and the \x02-amino group")
     sym_bytes = sym.tobytes(); sym.close()
     tt_good = ["ligated the ␤-carboxylate and the ⑀-amino group"]
-    sb, _sp, _sc, _sk, _sf, snote, ssym = mm.extract_pdf_text(
+    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco = mm.extract_pdf_text(
         sym_bytes, fallback=lambda d: tt_good)
     check("β-carboxylate" in sb and "ε-amino" in sb,
           "a Symbol-font page is re-read and its Greek restored end to end")
@@ -555,17 +713,17 @@ def main():
     check(ssym == "", "with no symbols: line when everything was identified")
 
     tt_left = ["ligated the ␤-carboxylate and the ␮-amino group"]
-    *_r, lsym = mm.extract_pdf_text(sym_bytes, fallback=lambda d: tt_left)
+    *_r, lsym, _lco = mm.extract_pdf_text(sym_bytes, fallback=lambda d: tt_left)
     check(lsym == "1 unidentified (U+242E)",
           f"a leftover codepoint is named in the front-matter value ({lsym!r})")
 
-    *_r2, nsym = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
+    *_r2, nsym, _nco = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
     check("dropped" in nsym and "pdftotext unavailable" in nsym,
           f"and with no pdftotext the loss is STATED rather than silent ({nsym!r})")
 
     # The control direction: an ordinary page must not reach pdftotext at all.
     asked = []
-    plain_body, *_pr, plain_sym = mm.extract_pdf_text(
+    plain_body, *_pr, plain_sym, _pco = mm.extract_pdf_text(
         pdf_bytes, fallback=lambda d: (asked.append(1), ["", ""])[1])
     check(plain_sym == "" and not asked,
           "a page with no control character is never re-read, and gets no line")

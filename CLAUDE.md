@@ -1311,6 +1311,126 @@ than asserted here, and verified again afterwards against a copy of the live
 tree: 559 changed, 0 bodies moved, 0 hashes moved, 0 flags computed off the
 wrong input.
 
+## The right characters in the wrong order
+
+The two sections above are about characters that are WRONG — a Greek letter
+deleted on the way out, a Latin letter standing for a symbol it is not. This
+is the third member of the family and the only one where every character is
+correct: `text/WILK1996Glycoprotein.md` alternates the two typeset columns
+**line by line**, so it reads *"...measured in a single"* welded straight onto
+*"mutations have clearly demonstrated..."*. The weld is mid-word because
+`clean_page_text`'s hyphen-join closes it up. Only a single typeset line is
+ever contiguous, so **not one sentence in the file can be quoted** — and the
+file is greppable, reads as plausible prose on a skim, and answers a phrase
+search with a confident wrong result. `library` found it on 2026-12-19 when
+`finding.py` refused every quote taken off the rendered page, which is that
+check doing exactly what it is for.
+
+**The garble gate cannot see this by construction, and neither can any
+successor to it.** `page_is_garbled` and `shift_encoded` are both tests on
+characters; an interleaved page is 100% letters, correctly spelled, properly
+spaced and the right length. The comment above `shift_encoded` already says
+those words about the rotated-font case — and the gate it introduces is still
+a character-class gate, so the warning was accurate and the remedy did not
+generalize.
+
+**`page.get_text("text", sort=True)` is the obvious fix and does nothing
+here.** It was the first thing tried. It sorts BLOCKS, and on exactly these
+pages PyMuPDF has already merged both columns into one block spanning the
+full page width — `WILK1996Glycoprotein` page 5 is a single block from x=15.9
+to x=517.4 on a 532-point page.
+
+**The repair is geometric and deliberately uses no second reader.** The
+tempting move is to hand a suspect page to pdftotext: it is already wired in
+for garbled pages, it costs nothing extra, and it reads
+`WILK1996Glycoprotein` correctly. Measured over the 261 cached PDFs, it would
+trade one paper's defect for another's — on `Jones1983Proton` page 4 it is
+*pdftotext* that interleaves the columns and PyMuPDF that reads them in
+order. **Neither reader is the authority.** The page is: every line carries
+its own box, so `page_lines` hands the geometry to four pure functions that
+judge and re-cut it, and the whole repair works on a machine with no poppler.
+
+Four things in that repair, each of which is a measurement rather than a
+preference:
+
+- **The gate is "two lines PRINTED side by side were emitted one after the
+  other".** A correctly read two-column page scores 0, because the one place
+  the column changes is also the one place the vertical position goes back
+  up. A line-by-line interleave scores 0.3 to 0.5.
+- **Only prose-length lines are judged, and the rate is over those pairs
+  alone.** Table cells, axis labels and two-up figure captions sit side by
+  side and are emitted side by side *correctly*; counting them put the gate's
+  false-positive rate over 1,052 cached pages at 40%, and
+  `PROSE_LINE_CHARS = 40` put it at zero. A page of tables therefore has no
+  opinion rather than a high one — `judged` falls under `COLUMN_MIN_PAIRS`.
+- **The threshold sits in a measured gap, not on an edge.** Pages that agree
+  with pdftotext top out at 0.14; affected pages start at 0.25.
+  `COLUMN_INTERLEAVE_RATE` is 0.20.
+- **A line crossing the gutter is a band boundary, not a column member.** The
+  text under a full-width figure caption does not continue the column above
+  it, so pulling it up would weld two unrelated paragraphs — which is the
+  defect being repaired, reintroduced by the repair.
+
+**And the repair verifies itself on the page in front of it.** Two guards,
+and both of them fire on real pages rather than being theoretical. A page
+whose lines straddle every candidate gutter has no gutter and is refused
+(three pages in the cache, all of them title pages, where the title and
+author block runs the full width). A re-cut whose own side-by-side rate does
+not come down is refused too — one page in the cache, `Georjon1997Effects`
+page 9, which comes out at 0.08 against a ceiling of 0.05. **The measurement
+that chose the threshold does not stand in for a check on this page**, which
+is the whole difference between a repair and a guess with good statistics
+behind it.
+
+**What fires, measured 2026-12-19 over the 261 cached PDFs: 14 files have at
+least one page over the gate.** Five of `library`'s six, plus **nine Cell
+Press, Structure, Neuron and EMBO J papers their census could not see** —
+those fire on nearly every page, and they are cached under DOI-shaped names,
+which is why a citekey-keyed screen missed them. Ten bodies change; **251 of
+the 261 come out byte-identical** to 0.59.1. Four of the fourteen carry a page
+that is detected and NOT repaired, which is where the banner comes from.
+
+**`Georjon1997Molecular` is the sixth and is NOT this defect.** Its abstract
+page misplaces whole lines — *"triazine rings). INTRODUCTION devoted to the
+study of sub-To relaxations"* — without ever putting two columns side by
+side, so the gate stays silent on it and claims nothing about it. The milder
+class in the same report, a running head or a corresponding-author footnote
+spliced into the middle of a body sentence, is out of scope for the same
+reason. **Both are real and neither is fixed**; saying so is the point, since
+a fix announced as covering "reading order" would be read as covering them.
+
+**A page that was re-cut and then REPLACED is not reported.** Both earlier
+repairs in `extract_pdf_text` can overwrite a page's text wholesale with
+pdftotext's reading of it, and the symbol-font path does so often: three Cell
+Press papers reported eleven, nine and seven re-cut pages apiece whose bodies
+had not moved a byte. So the run carries page NUMBERS, not counts, and a page
+drops out of them when something later overwrites it — a run may report what
+it did and must never narrate an action it does not perform. The unrepaired
+count drops out the same way, because the text that shipped is then
+pdftotext's and its order was never judged. **The gap that leaves is real and
+is not closed**: a page the symbol path replaces could be interleaved in
+pdftotext's reading and nothing here would know.
+
+**`columns:` is written only when something happened**, the same asymmetry as
+`symbols:` and for the same reason: an always-present `columns: ok` would be
+a claim about every extract written before 0.60.0, none of which was
+assessed. Both halves are written, and only one earns a banner. The
+**unrepaired** count gets one, because such a page reads as prose and cannot
+be quoted. The **re-cut** count does not — a warning that fires when nothing
+is wrong is the minted-key alarm again — but it is still recorded, because a
+re-cut page's text differs from what every earlier version of this tool wrote
+for the same bytes and the extract is the only place that can say which it
+is.
+
+**`EXTRACT_RULES` goes to 4, and that is the only thing that reaches the
+extracts already on disk.** `harvest_attachments` skips an attachment whose
+filehash has not changed, so no ordinary refresh will revisit one of these —
+the same freeze that kept 2,857 extracts naming a retired backend and that
+`symbolsweep.py` existed to break. **This one cannot be swept**: the flag is a
+function of the page's GEOMETRY, not of the extract's text, so it needs the
+PDF, and the mirror holds 261 of 2,929. Re-extraction is the only route and
+re-extraction is the library session's call, not this one's.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in

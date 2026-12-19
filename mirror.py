@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.59.1"
+__version__ = "0.60.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -810,7 +810,7 @@ DONE_STATUSES = ("ok", "ocr", "garbled", "no-text", "not-pdf")
 # done -- so the fix never reached the one paper it was written for. Every
 # improvement to extraction has this shape: the papers that would benefit are
 # exactly the ones already marked finished.
-EXTRACT_RULES = 3
+EXTRACT_RULES = 4
 
 
 def content_of_extract(text: str) -> int:
@@ -1086,6 +1086,172 @@ def page_is_garbled(text: str) -> bool:
     return shift_encoded(text)
 
 
+# ---------------------------------------------------------------------------
+# READING ORDER
+#
+# Everything above is about characters that are WRONG -- deleted, rotated, or
+# standing for a symbol they are not. This is about characters that are right
+# and in the wrong ORDER, and no test built on character classes can see it:
+# an interleaved page is 100% letters, correctly spelled, properly spaced and
+# exactly the right length.
+#
+# PyMuPDF emits lines in content-stream order. On some two-column papers that
+# order alternates between the columns line by line, so
+# `text/WILK1996Glycoprotein.md` reads "...measured in a single" welded
+# straight onto "mutations have clearly demonstrated...". The weld is
+# mid-word, because `clean_page_text`'s hyphen-join closes it up. Only a
+# single typeset line is ever contiguous, so NO sentence in such a file can be
+# quoted -- and the file still reads as plausible prose on a skim and answers
+# a phrase search with a confident wrong result. `library` found it on
+# 2026-12-19 when `finding.py` refused every quote taken off the rendered page.
+#
+# `page.get_text("text", sort=True)` does not help and was the first thing
+# tried: it sorts BLOCKS, and on exactly these pages PyMuPDF has already put
+# both columns into one block spanning the full page width.
+#
+# **The repair is geometric and uses no second reader, which is the design
+# decision to keep.** The obvious move is to hand a suspect page to pdftotext,
+# which is already wired in for garbled pages and which reads
+# `WILK1996Glycoprotein` correctly. Measured over the 261 cached PDFs, that
+# would trade one paper's defect for another's: on `Jones1983Proton` page 4 it
+# is *pdftotext* that interleaves the columns and PyMuPDF that reads them in
+# order. Neither reader is the authority. The page itself is: every line
+# carries its own box, so a page whose emission order puts two side-by-side
+# lines next to each other can be re-cut at its own gutter.
+#
+# Measured on the cache, 2026-12-19: 14 of 261 PDFs have at least one page
+# over the threshold -- the five of `library`'s six that are this defect, plus
+# nine Cell Press, Structure, Neuron and EMBO J papers their census could not
+# see, which fire on nearly every page. `Georjon1997Molecular` is the sixth
+# and is NOT this defect: its abstract page misplaces whole lines without ever
+# putting two columns side by side, so this gate stays silent on it and says
+# nothing about it.
+
+# A line this long is body text. The filter is what makes the gate usable:
+# table cells, axis labels and two-up figure captions sit side by side and are
+# read in the right order, and counting them took the false-positive rate over
+# 1,052 cached pages from 40% to zero.
+PROSE_LINE_CHARS = 40
+# Below this many judgeable pairs a page says nothing either way.
+COLUMN_MIN_PAIRS = 10
+# Measured: pages that agree with pdftotext top out at 0.14, and the affected
+# ones start at 0.25. The threshold sits in the gap rather than on either edge.
+COLUMN_INTERLEAVE_RATE = 0.20
+# What a re-cut page must come down to before its text is used.
+COLUMN_REPAIRED_RATE = 0.05
+# The gutter is looked for in the middle of the page, and only taken if this
+# few lines straddle it.
+GUTTER_SEARCH = (0.30, 0.70)
+GUTTER_MAX_CROSSING = 0.25
+
+Line = tuple[tuple[float, float, float, float], str]
+
+
+def side_by_side_rate(lines: list[Line]) -> tuple[float, int]:
+    """How often two lines PRINTED side by side are emitted one after the other.
+
+    Returns (rate, pairs judged). Only pairs of prose-length lines are judged,
+    and the rate is over those pairs alone -- a page of tables has no opinion
+    rather than a high one.
+
+    A correctly read two-column page scores 0: its left column is emitted
+    whole, then its right, so the one place the column changes is also the one
+    place the vertical position goes back up. A line-by-line interleave scores
+    0.3 to 0.5, since every second pair crosses the gutter at the same height.
+    """
+    hits = judged = 0
+    for (abox, atext), (bbox, btext) in zip(lines, lines[1:]):
+        if len(atext.strip()) < PROSE_LINE_CHARS or len(btext.strip()) < PROSE_LINE_CHARS:
+            continue
+        judged += 1
+        ax0, ay0, ax1, ay1 = abox
+        bx0, by0, bx1, by1 = bbox
+        if min(ax1, bx1) > max(ax0, bx0):
+            continue                      # they overlap horizontally: one column
+        overlap = min(ay1, by1) - max(ay0, by0)
+        shorter = min(ay1 - ay0, by1 - by0)
+        if shorter > 0 and overlap / shorter >= 0.5:
+            hits += 1
+    return (hits / judged if judged else 0.0), judged
+
+
+def interleaved(lines: list[Line]) -> bool:
+    """True when this page's lines are emitted in neither column's order."""
+    rate, judged = side_by_side_rate(lines)
+    return judged >= COLUMN_MIN_PAIRS and rate >= COLUMN_INTERLEAVE_RATE
+
+
+def find_gutter(lines: list[Line], x0: float, x1: float) -> tuple[float, float]:
+    """The vertical split fewest lines cross, and the fraction that cross it."""
+    best = (x0 + (x1 - x0) / 2, 1.0)
+    lo, hi = GUTTER_SEARCH
+    for step in range(int(lo * 100), int(hi * 100) + 1):
+        g = x0 + (x1 - x0) * step / 100
+        crossing = sum(1 for (bx0, _, bx1, _), _ in lines if bx0 < g - 1 and bx1 > g + 1)
+        share = crossing / len(lines) if lines else 1.0
+        if share < best[1]:
+            best = (g, share)
+    return best
+
+
+def column_order(lines: list[Line], gutter: float) -> list[Line]:
+    """`lines` re-cut at `gutter`: left column then right, band by band.
+
+    A line that straddles the gutter -- a running head, a figure caption, a
+    full-width table -- is a BAND BOUNDARY rather than a member of either
+    column, because the text below it does not continue the column above it.
+    Everything between two such lines is emitted left column first, then
+    right, each top to bottom. Every line goes out exactly once.
+    """
+    spanning = [ln for ln in lines if ln[0][0] < gutter < ln[0][2]]
+    columned = [ln for ln in lines if not (ln[0][0] < gutter < ln[0][2])]
+    spanning.sort(key=lambda ln: ln[0][1])
+    edges = [ln[0][1] for ln in spanning]
+
+    def band(y: float) -> int:
+        return sum(1 for e in edges if y >= e)
+
+    bands: dict[int, list[Line]] = {}
+    for ln in columned:
+        bands.setdefault(band(ln[0][1]), []).append(ln)
+
+    out: list[Line] = []
+    for n in range(len(spanning) + 1):
+        if n:
+            out.append(spanning[n - 1])
+        here = bands.get(n, [])
+        key = lambda ln: (ln[0][1], ln[0][0])      # noqa: E731
+        out += sorted([ln for ln in here if ln[0][2] <= gutter], key=key)
+        out += sorted([ln for ln in here if ln[0][0] >= gutter], key=key)
+    return out
+
+
+def recut_columns(lines: list[Line], x0: float, x1: float) -> list[Line] | None:
+    """`lines` in reading order, or None when this page cannot be re-cut.
+
+    None is returned for a page that needed no repair AND for one that could
+    not be repaired; the caller tells them apart with `interleaved`, because
+    they are different things to report and only one of them is bad news.
+
+    The last check is the one that matters: a re-cut that does not bring the
+    page's own side-by-side rate down is not used. A three-column page, or one
+    whose columns do not share a gutter, fails it rather than being shuffled
+    into a different wrong order -- the repair verifies itself on the page in
+    front of it rather than resting on the measurement that chose the
+    threshold.
+    """
+    if not interleaved(lines):
+        return None
+    gutter, crossing = find_gutter(lines, x0, x1)
+    if crossing > GUTTER_MAX_CROSSING:
+        return None
+    fixed = column_order(lines, gutter)
+    if len(fixed) != len(lines):            # cannot happen; say so if it does
+        return None
+    if side_by_side_rate(fixed)[0] > COLUMN_REPAIRED_RATE:
+        return None
+    return fixed
+
 def pdftotext_pages(data: bytes) -> list[str] | None:
     """Per-page text from poppler's pdftotext, or None when it is unavailable.
 
@@ -1108,9 +1274,45 @@ def pdftotext_pages(data: bytes) -> list[str] | None:
     return pages
 
 
+def page_lines(page) -> list[Line]:
+    """Every non-empty line of a PyMuPDF page, boxed, in the order it is emitted.
+
+    The one place the geometry crosses into this module. Everything that
+    judges or repairs that order -- `side_by_side_rate`, `interleaved`,
+    `column_order`, `recut_columns` -- takes this list and nothing else, so it
+    can be tested on a layout written out by hand, with no PDF and no pymupdf.
+    """
+    out: list[Line] = []
+    for block in page.get_text("dict")["blocks"]:
+        if block.get("type") != 0:          # 0 is text; 1 is an image
+            continue
+        for line in block["lines"]:
+            text = "".join(span["text"] for span in line["spans"])
+            if text.strip():
+                out.append((tuple(line["bbox"]), text))
+    return out
+
+
+def page_text(page) -> tuple[str, bool, bool]:
+    """(text, was re-cut, is still out of order) for one page.
+
+    A page that needs no repair returns PyMuPDF's own `get_text("text")`
+    unchanged, byte for byte, rather than this module's reassembly of it. The
+    two agree on 616 of 621 cached pages and the five they do not agree on are
+    nobody's bug -- but an extract that already exists must not move because a
+    gate that did not fire re-rendered it anyway.
+    """
+    lines = page_lines(page)
+    fixed = recut_columns(lines, page.rect.x0, page.rect.x1)
+    if fixed is None:
+        return (page.get_text("text") or ""), False, interleaved(lines)
+    return "".join(text + "\n" for _, text in fixed), True, False
+
+
 def extract_pdf_text(data: bytes, fallback=pdftotext_pages
-                     ) -> tuple[str, int, int, int, str]:
-    """Return (markdown body, page count, character count, content characters, note).
+                     ) -> tuple[str, int, int, int, float, str, str, str]:
+    """Return (body, pages, characters, content characters, page fraction,
+    note, symbols, (pages re-cut, pages still out of order)).
 
     The body keeps every character of every readable page; only the *decision*
     about whether this is a text layer uses the boilerplate-stripped count.
@@ -1120,12 +1322,33 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
     content count, exactly as an image-only page would be. A garbled page must
     never be written as text: it passes every length check and then answers
     every search with a confident zero. ``note`` says what happened, or is "".
+
+    A page PyMuPDF reads in the wrong ORDER is re-cut from its own geometry
+    instead, by `recut_columns`, and ``columns`` says so either way -- a page
+    that is out of order and could not be re-cut is the bad news, and it is
+    reported rather than quietly left to read as prose.
     """
     import pymupdf  # imported lazily so --attachments none needs no PDF stack
 
+    # Page NUMBERS, not counts, because both repairs below can replace a
+    # page's text wholesale with pdftotext's reading of it -- and a page whose
+    # text did not survive into the body is not a page this run re-cut. On the
+    # cache, three Cell Press papers reported eleven, nine and seven re-cut
+    # pages apiece whose bodies had not moved a byte: the symbol-font path had
+    # overwritten every one of them. Reporting those would be narrating an
+    # action the run did not perform.
+    recut_pages: set[int] = set()
+    unordered_pages: set[int] = set()
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         pages = doc.page_count
-        raw_pages = [page.get_text("text") or "" for page in doc]
+        raw_pages = []
+        for i, page in enumerate(doc):
+            text, was_recut, still_bad = page_text(page)
+            raw_pages.append(text)
+            if was_recut:
+                recut_pages.add(i)
+            if still_bad:
+                unordered_pages.add(i)
 
     # pdftotext is asked for at most once, by either repair below.
     alt_cache: list = []
@@ -1147,6 +1370,8 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
             else:
                 raw_pages[i] = ""
                 dropped += 1
+            recut_pages.discard(i)
+            unordered_pages.discard(i)
 
     # SYMBOL-FONT PAGES. A control character in a text layer is never real
     # text, so its presence is the signal that PyMuPDF could not map the font.
@@ -1158,6 +1383,12 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
         if alt is not None and i < len(alt) and alt[i].strip():
             fixed, n, left = recover_symbol_text(alt[i])
             raw_pages[i] = fixed
+            # pdftotext's reading of this page is what ships now, and its
+            # order was never judged -- there is no geometry for it. So the
+            # page drops out of BOTH counts rather than keeping a verdict
+            # reached about text that is no longer in the body.
+            recut_pages.discard(i)
+            unordered_pages.discard(i)
             recovered += n
             unmapped.update(left)
         else:
@@ -1192,11 +1423,17 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
     elif lost:
         symbols = f"{lost} character(s) dropped, pdftotext unavailable"
 
+    # TWO COUNTS, not the sentence they turn into. The second of them decides
+    # whether the extract gets a banner, and a decision taken by matching a
+    # phrase in a message is one this repo has already paid for: a wording
+    # change would silently turn the warning off.
+    columns = (len(recut_pages), len(unordered_pages))
+
     # The page fraction travels with the rest because it needs the RAW pages,
     # which only exist in here: boilerplate has to be found while the lines are
     # still lines, and the caller only ever sees the joined body.
     return ("\n\n".join(chunks), pages, chars, content_chars(raw_pages),
-            page_text_fraction(raw_pages), "; ".join(notes), symbols)
+            page_text_fraction(raw_pages), "; ".join(notes), symbols, columns)
 
 
 def require_ocr_stack() -> None:
@@ -1425,6 +1662,30 @@ def symbol_font_banner(key: str, suspect: str, pdf: str, where: str) -> str:
     )
 
 
+def splice_banner(key: str, spliced: int, pdf: str, where: str) -> str:
+    """The warning above an extract with a page still read out of column order.
+
+    Separate from `symbol_font_banner` because it is a different hazard with a
+    different remedy: there the characters are wrong and the page must be
+    rendered; here the characters are right, every individual word is
+    quotable, and what cannot be trusted is any sequence of them that crosses
+    a line break.
+    """
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    pages = "page" if spliced == 1 else "pages"
+    return (
+        f"> **{spliced} {pages} of this file interleave two typeset columns.** "
+        "PyMuPDF emitted their lines in neither column's order and this run "
+        "could not re-cut them, so a sentence can break off mid-word and "
+        "resume in the other column. **Nothing is missing and nothing reads "
+        "as broken**: the result is grammatical English that no page actually "
+        "says. Single words are sound and the page markers are sound; **do "
+        "not quote a phrase, a sentence or a reference list entry from this "
+        f"file** without reading the page with {page} first."
+    )
+
+
 def clean_page_text(text: str) -> str:
     text = strip_control(text)
     # join words broken across a line by hyphenation: "cataly-\nsis" -> "catalysis"
@@ -1438,7 +1699,7 @@ def clean_page_text(text: str) -> str:
 
 def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
                   ocr: bool = False, attachment: str = "", pdf: str = "zotero",
-                  symbols: str = "") -> str:
+                  symbols: str = "", columns: tuple[int, int] = (0, 0)) -> str:
     ids = doc.get("identifiers") or {}
     authors = "; ".join(
         f"{(p.get('last_name') or '').strip()}, {(p.get('first_name') or '').strip()}".strip(", ")
@@ -1496,6 +1757,22 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     suspect = "" if ocr else symbol_font_suspect(body)
     if suspect:
         front.append(f"symbol_font: {suspect}")
+    # READING ORDER, and both halves are written. The repaired count is here
+    # because a re-cut page's text differs from what every earlier version of
+    # this tool wrote for the same bytes, and the extract is the only place
+    # that can say which it is. The unrepaired count is here because an
+    # interleaved page reads as prose and cannot be quoted. Absent means NOT
+    # ASSESSED, exactly as for `symbols:` -- every extract written before
+    # 0.60.0 lacks the line and some of them ARE interleaved.
+    recut, spliced = columns
+    if recut or spliced:
+        said = []
+        if recut:
+            said.append(f"{recut} page(s) re-cut into column order")
+        if spliced:
+            said.append(f"{spliced} page(s) read out of column order and NOT "
+                        "repaired")
+        front.append(f"columns: {'; '.join(said)}")
     front += [
         "---",
         "",
@@ -1565,6 +1842,12 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # wherever the file lands.
     if suspect:
         front += [symbol_font_banner(key, suspect, pdf, where), ""]
+    # Only the UNREPAIRED count earns a banner. A re-cut page reads correctly
+    # and warning about it would train the reader to ignore the line on the
+    # pages where it means something -- which is the minted-key alarm's
+    # mistake, and the reason this is a count and not a flag.
+    if spliced:
+        front += [splice_banner(key, spliced, pdf, where), ""]
     check = ("check the PDF itself before quoting either" if pdf != "local"
              else f"check the PDF itself before quoting either, on {where}")
     front += [
@@ -2103,8 +2386,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                    "detail": detail}
                         continue
 
-                    body, pages, chars, content, page_frac, garble, symbols = \
-                        extract_pdf_text(data)
+                    body, pages, chars, content, page_frac, garble, symbols, \
+                        columns = extract_pdf_text(data)
                     from_ocr = False
                     # Thin by volume, OR text on too few of its own pages. The
                     # second catches a scan whose cover page carries the whole
@@ -2188,7 +2471,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                  # one of each.
                                                  pdf=("local" if str(f.get("id", "")).startswith("store-")
                                                       else "zotero"),
-                                                 symbols=symbols)
+                                                 symbols=symbols,
+                                                 columns=columns)
                         # Belt and braces. clean_page_text has already stripped
                         # these per page; if any reach here, something built text
                         # by another route and the extract would be invisible to
