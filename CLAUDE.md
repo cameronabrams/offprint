@@ -1383,12 +1383,25 @@ is the whole difference between a repair and a guess with good statistics
 behind it.
 
 **What fires, measured 2026-12-19 over the 261 cached PDFs: 14 files have at
-least one page over the gate.** Five of `library`'s six, plus **nine Cell
-Press, Structure, Neuron and EMBO J papers their census could not see** —
-those fire on nearly every page, and they are cached under DOI-shaped names,
-which is why a citekey-keyed screen missed them. Ten bodies change; **251 of
-the 261 come out byte-identical** to 0.59.1. Four of the fourteen carry a page
-that is detected and NOT repaired, which is where the banner comes from.
+least one page over the gate.** Five of `library`'s six, plus **nine their
+census could not see** — cached under DOI-shaped names rather than citekeys,
+which is why a citekey-keyed screen could not reach them. Ten bodies change;
+**251 of the 261 come out byte-identical** to 0.59.1. Four of the fourteen
+carry a page that is detected and NOT repaired, which is where the banner
+comes from.
+
+`library` mapped the nine the same day, by normalized DOI against `index.md`,
+all nine unambiguous: `Cowanjacob2005Crystal`, `Leahy1996Crystal`,
+`Doyle1996Crystal`, `Nagar2003Structural`, `Celie2004Nicotine`,
+`Xu1999Crystal`, `Schindler1999Crystal`, `Hubbard1997Crystal` and
+`Barton1992Synthesis`. **Eight are one cluster** — Src/Abl/Hck and
+insulin-receptor kinases, PDZ, fibronectin, AChBP, Cell Press and EMBO
+1996-2005 — so this is a structural-biology reading list, not a polymer-
+journal curiosity. The ninth is `Barton1993Study`'s sibling: same authors,
+same journal, consecutive years, both affected. They confirmed four by eye
+(`Hubbard1997Crystal`, `Xu1999Crystal`, `Leahy1996Crystal`,
+`Celie2004Nicotine`) and said which five they were taking on the gate alone,
+which is the right way to hand that back.
 
 **`Georjon1997Molecular` is the sixth and is NOT this defect.** Its abstract
 page misplaces whole lines — *"triazine rings). INTRODUCTION devoted to the
@@ -1407,9 +1420,17 @@ had not moved a byte. So the run carries page NUMBERS, not counts, and a page
 drops out of them when something later overwrites it — a run may report what
 it did and must never narrate an action it does not perform. The unrepaired
 count drops out the same way, because the text that shipped is then
-pdftotext's and its order was never judged. **The gap that leaves is real and
-is not closed**: a page the symbol path replaces could be interleaved in
-pdftotext's reading and nothing here would know.
+pdftotext's and its order was never judged.
+
+**That gap is real, and it was measured rather than left open.** On the 26
+pages in the cache that are re-cut and then overwritten — across
+`Nagar2003Structural`, `Celie2004Nicotine`, `Hubbard1997Crystal` and
+`Cowanjacob2005Crystal` — pdftotext's reading agrees with the geometric
+re-cut on **26 of 26**. So those papers are repaired by re-extraction after
+all, by the other path, and their extracts say nothing about it. The
+comparison is sound in the direction it is used: the re-cut is the reference
+and it needed no reader to produce. What stays open is only that a future
+paper could land there and nothing would notice.
 
 **`columns:` is written only when something happened**, the same asymmetry as
 `symbols:` and for the same reason: an always-present `columns: ok` would be
@@ -1421,6 +1442,28 @@ is wrong is the minted-key alarm again — but it is still recorded, because a
 re-cut page's text differs from what every earlier version of this tool wrote
 for the same bytes and the extract is the only place that can say which it
 is.
+
+**A screen that uses one reader as ground truth cannot find the papers where
+that reader is the wrong one**, and `library` said so about their own method
+before anyone else could. Their census ranked candidates by how far PyMuPDF's
+text departed from pdftotext's, which scores a `Jones1983Proton` — where
+pdftotext is the one interleaving — backwards. It ranked tenth and was
+dismissed as hyphenation noise. Their six papers were each confirmed on the
+weld in the mirror text rather than by trusting pdftotext, so the *findings*
+stand; it is the *ranking that chose what to read* that had a blind side. A
+sharper form of this file's oldest rule: agreement between two copies is not
+verification, and disagreement does not say which copy is wrong.
+
+**The repair has a knock-on in `findings/`, and it falls on the papers that
+were read most.** Nine live records sit on five of the fourteen. Three of
+them are on `WILK1996Glycoprotein` and `library` wrote them the same day they
+filed the bug — single-typeset-line fragments, chosen *because* the
+interleaving made every real sentence unquotable, with the full sentences in
+`used-for` read off the rendered page. **Repairing the body will stop those
+three quotes matching and `--replay` will report them.** That is the check
+working, not a regression: the repair is a RETRACTED record and a fresh one
+carrying the real sentence. Worth knowing before a re-extraction, because it
+makes `--replay` noisier before it makes it quieter.
 
 **`EXTRACT_RULES` goes to 4, and that is the only thing that reaches the
 extracts already on disk.** `harvest_attachments` skips an attachment whose

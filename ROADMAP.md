@@ -4557,7 +4557,9 @@ measured gap: clean pages top out at 0.14, affected ones start at 0.25.
 **14 of the 261 cached PDFs have a page over the gate, and nine of them are
 papers `library`'s census could not see** — Cell, Structure, Neuron,
 Molecular Cell, EMBO J, cached under DOI-shaped names rather than citekeys,
-firing on nearly every page. Ten bodies change and 251 of the 261 come out
+firing on nearly every page. They mapped all nine the same day, unambiguously,
+and eight turn out to be one cluster: the Src/Abl/Hck and insulin-receptor
+kinase structures, PDZ, fibronectin, AChBP. Ten bodies change and 251 of the 261 come out
 byte-identical to 0.59.1. Both refusals fire on real pages: three title pages
 have no gutter to cut at, and `Georjon1997Effects` page 9 fails the self-check
 at 0.08 against a ceiling of 0.05. Those pages keep their text and get a
@@ -4576,6 +4578,13 @@ of those pages with pdftotext's reading afterwards. The run carries page
 numbers now and drops a page when something later replaces it — the same rule
 `symbolsweep.py` broke on its way out, caught this time by comparing against
 0.59.1 over the whole cache rather than by a reader noticing.
+
+**The cost lands in `findings/`, not in `citations/`.** Only 2 of the 14 carry
+a `source: extract` reference list; 9 live findings records sit on 5 of the
+papers, three of them written on `WILK1996Glycoprotein` the day the bug was
+filed, as single-line fragments chosen because no real sentence was
+quotable. Repairing the body will break those three on `--replay`, correctly,
+and the repair for them is a retraction plus a fresh record.
 
 **Nothing reaches the extracts already on disk.** `EXTRACT_RULES` goes to 4,
 which marks them, and that is all: the flag is a function of the page's
