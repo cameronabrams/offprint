@@ -4769,7 +4769,10 @@ consonant-consonant. The canonical case is the latter — `Doman´ski` in
 `Knight2015Memgen`, since Polish has both `ń` and `ś`, so the ambiguity is
 linguistic rather than an accident of Unicode. Four of those 6 are not
 accents at all (`x=(m´n)` a prime, `protein´s` an apostrophe, `Mx¨x` a
-second derivative), so refusing them is right twice over.
+second derivative), and repairing there would be destructive rather than
+merely useless — `protein´s` becomes `proteinś`. So consonant-flanked
+refusal has to survive any future fix for the Polish case: the bucket is
+mostly not names.
 **At file level: 881 of 1,006 affected extracts fully resolvable, 125 (12%)
 not.** So the shape is repair the 881 and refuse the 125 whole, never
 half-repair a file — and the refused set is NAMED, not counted, which

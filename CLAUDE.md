@@ -1936,9 +1936,16 @@ ambiguity is linguistic, not an accident of the character set, which is
 what makes it unresolvable rather than merely unresolved. `Karas´kiewicz`
 is the same. **The other four in that bucket are not accents at all** —
 `x=(m´n)` is a prime, `protein´s` an apostrophe, `Mx¨x` a second
-derivative — so the consonant-consonant refusal is right twice over, and a
-rule that reached for those letters would corrupt notation rather than
-repair a name.
+derivative.
+
+`library` sharpened what that means and the sharpening is the part to
+keep: repairing there is not merely unnecessary, it is **destructive**.
+`protein´s` becomes `proteinś`, `grid´s` becomes `gridś`, `x=(m´n)`
+becomes `x=(mń)`. So **consonant-flanked refusal is load-bearing
+independently of the Polish problem** — it must survive someone later
+finding a way to disambiguate `ń` from `ś`, because the bucket those two
+names sit in is mostly not names at all, and a disambiguator aimed at
+them would arrive pointed straight at an apostrophe.
 
 **At file level that bounds cleanly, which is the usable result.** Of 1,006
 extracts holding a repairable mark, **881 are fully resolvable** by compose-
