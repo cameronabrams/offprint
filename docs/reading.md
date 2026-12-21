@@ -237,6 +237,22 @@ accents across a much larger part of the library — `Mu¨ller`, `Nose´`, `A˚`
 for Ångström. Those are not reported anywhere yet. Treat an unusual-looking
 name in any extract as worth checking against the page.
 
+### Searching extracts: ligatures, and why a grep can be half complete
+
+**Half the extracts write `fi` and `fl` as single ligature characters**, so
+`refined` is stored as `reﬁned` and a plain `grep refined` on that file
+returns **zero**. Measured over 2,936 extracts: `ﬁ` in 1,460 of them,
+`ﬂ` in 1,373, `ﬃ` in 397, `ﬀ` in 336.
+
+The effect on a search is a confident partial, not an error. Plain-form
+completeness: `influence` 51%, `significant` 54%, `confirmed` 54%,
+`flexible` 56%, `refined` 57%, `specific` 57%.
+
+**So a grep of `text/` for any word containing `fi`, `fl`, `ff`, `ffi` or
+`ffl` has to search both forms.** `pressure profile` finds 11 extracts,
+`pressure proﬁle` finds 21, and either form finds 29. Nothing in the
+11-hit result says it is 38% of the answer.
+
 ## What a paper cites
 
 ```

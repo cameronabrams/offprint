@@ -1776,7 +1776,7 @@ honest form is three tiers, not one sentence:
 
 | what you search for | front-matter-only share | why |
 |---|---|---|
-| subject terms, author surnames | **~0%** | 1 front-matter-only hit in 3,088, across 14 real terms; author surnames zero, because a name in `authors:` is nearly always in the title page and the references too |
+| subject terms, author surnames | **0%** | 0 front-matter-only hits in 2,229, across 14 real terms; author surnames zero, because a name in `authors:` is nearly always in the title page and the references too |
 | a journal's full name | **54–86%** | `Proceedings of the National Academy` 202 of 235, `Journal of Chemical Physics` 115 of 187, `Journal of Molecular Biology` 21 of 39 — `source:` spells the venue out while the paper prints the abbreviation, so the full name is almost only ever in front matter |
 | words the generated BANNERS use | **~100%** | `page markers` 2,935 of 2,935, `Symbol font` 561, `look-alike` 544, `rendered page` 96 |
 
@@ -1785,6 +1785,16 @@ essentially safe and should not be distrusted wholesale** — `library`'s
 point, and the reason to state the tiers rather than the warning. The one
 front-matter-only hit in their set is `Patra2005Lateral`, whose `title:`
 line carries "pressure profiles" and whose body does not.
+
+**The top row of that table was first published as "1 in 3,088" and is
+0 in 2,229**, and it took two corrections to get there — this session's
+case-insensitivity inflated the denominator, and `library`'s
+ligature-blindness invented the numerator. Their `pressure profile` probe
+found 11 files where either spelling finds 29, and the one front-matter-only
+hit it reported was an artifact of the gap: `Patra2005Lateral`'s `title:`
+line says "pressure profiles" and its body says "pressure proﬁle", so the
+body check failed and the file looked like front matter talking. **The error
+inflated the very hazard being measured.**
 
 **The `Journal of Molecular Biology` figure in that table was first
 published here as 56 of 76, and the probe that produced it was
@@ -1821,6 +1831,81 @@ to be a body diff against a pre-run snapshot, never a grep for the flag.
 That is the lesson `symbolsweep.py` and the column re-cut both taught: the
 re-cut was right about four papers whose extracts say nothing about it, and
 only a whole-tree diff found that out.
+
+## Half the library is invisible to a plain grep
+
+`library` found this on 2026-12-21 by diffing a freshly filed extract
+against the publisher's own full-text XML — having both is the only reason
+it surfaced. `text/Rantalainen2020Hiv.md` renders *refined* as `reﬁned`
+(U+FB01) and *flexibility* as `ﬂexibility` (U+FB02). **`grep -c refined` on
+that file returns 0.**
+
+| ligature | extracts | occurrences |
+|---|---|---|
+| `ﬁ` | **1,460** | 117,542 |
+| `ﬂ` | **1,373** | 30,987 |
+| `ﬃ` | 397 | 8,185 |
+| `ﬀ` | 336 | 13,408 |
+| `ﬄ` | 30 | 485 |
+
+Reproduced here exactly. **Half of 2,936 extracts**, and unlike the
+diacritic class above — which corrupts author names — this corrupts
+ordinary English vocabulary, which is what a subject search is made of. A
+plain search for `influence` is 51% complete, `significant` 54%, `specific`
+57%.
+
+**It broke `library`'s own measurement, in the direction that invented the
+hazard.** Their 14-term probe reported `pressure profile` at 11 files with
+one front-matter-only hit; either spelling finds 29, and that one hit was
+`Patra2005Lateral`, whose `title:` says "profiles" and whose body says
+"proﬁle" — so the body check failed and generated text appeared to be
+answering a search it was not. The corrected tier-1 row is **0
+front-matter-only in 2,229**, run case-sensitively and ligature-aware, and
+it is the third version of that number.
+
+**Their rule about the two probe failures is the one worth keeping.** This
+session's case-insensitivity could only ADD matches; their ligature-
+blindness could only REMOVE them. Both produced plausible numbers, neither
+announced itself, and the shared remedy — run the probe in the mode the
+real search uses, against a known positive and a known negative — catches
+them only if the known positive has the defect in it. **Choosing the known
+positive is the hard part, not remembering to have one.**
+
+### NFKC is the wrong tool for two of the three, and destroys evidence
+
+`library` proposed folding this into the accent pass as "NFKC, no guessing,
+no font table". It is right that this belongs with that decision and right
+that it is deterministic. **It is wrong that NFKC is the mechanism**, and
+measured here NFKC does three separate harmful things:
+
+- **It does not recompose an accent. It makes it worse.** `Mu¨ller` →
+  `Mu ̈ller`: the spacing diaeresis expands to SPACE plus combining mark, so
+  the name gains a space in the middle. The accent repair needs a
+  spacing-to-combining map and then **NFC**, which is a different operation
+  from the ligature one and cannot share a call with it.
+- **It erases `symbol_font_suspect`'s evidence.** `¼` → `1⁄4` kills the
+  look-alike route on the 544 extracts that carry one, and `ﬃﬃﬃﬃﬃ` →
+  `ffiffiffiffiffi` kills the ligature-run route outright. On a body
+  tripping all three routes the flag went from `1 look-alike(s) (¼); 1
+  D-for-delta token(s); 1 ligature run(s)` to just the delta token. Because
+  that flag is a **pure function of the body**, a later sweep would then
+  recompute it as clean — a repair erasing the warning about itself, which
+  is this file's oldest shape.
+- **The ﬃ run is a square-root vinculum**, deliberately flagged rather than
+  touched. Expanding it turns a visibly broken formula into plausible
+  nonsense.
+
+So anything built here expands **U+FB00–FB04 by an explicit table**, never
+by a normalization form; leaves `¼ þ ð Þ` strictly alone; skips runs of four
+or more `ﬃ`; and **recomputes `symbol_font_suspect` before and after and
+refuses if it moved.** That last one is the self-check `recut_columns` has
+and the symbol re-read lacked until 0.61.0, and it is what would catch an
+accidental NFKC.
+
+Until any of that is decided, this is a **search discipline, not a repair**:
+a grep of `text/` for a word containing `fi`, `fl`, `ff`, `ffi` or `ffl`
+must search both forms. Flagging 1,460 extracts would be the minted-key
+alarm.
 
 ## An inbox that keeps what it has finished is not a queue
 

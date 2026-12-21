@@ -4731,6 +4731,34 @@ has to run in the mode the real search uses.
 Whatever runs must write a manifest of what it changed and be verified by a
 body diff against a snapshot, not by grepping its own flag.
 
+### Ligatures: half the library is invisible to a plain grep — found, not built
+
+`library` found it on 2026-12-21 against a publisher's full-text XML.
+`ﬁ` appears in 1,460 of 2,936 extracts (117,542 occurrences), `ﬂ` in 1,373,
+so `grep refined` returns zero on a file reading `reﬁned`. Unlike the accent
+class this corrupts ordinary vocabulary rather than names: plain-form search
+completeness is `influence` 51%, `significant` 54%, `specific` 57%.
+
+It also broke the measurement two entries up, in the direction that invented
+the hazard: their `pressure profile` probe saw 11 files where either
+spelling sees 29, and the single front-matter-only hit it reported was an
+artifact of the gap. The tier-1 row is **0 of 2,229** and that is its third
+version — this session's case-insensitivity inflated the denominator,
+`library`'s ligature-blindness invented the numerator.
+
+**NFKC is NOT the mechanism, though it was proposed as one.** Measured: it
+expands `Mu¨ller` to `Mu ̈ller`, inserting a space rather than recomposing;
+it turns `¼` into `1⁄4` and so erases `symbol_font_suspect`'s look-alike
+evidence on 544 extracts; and it expands the four-or-more `ﬃ` run that flag
+reports as a square-root vinculum. Since the flag is a pure function of the
+body, a later sweep would recompute it clean — a repair erasing the warning
+about itself.
+
+Anything built here expands U+FB00–FB04 by an explicit table, leaves
+`¼ þ ð Þ` alone, skips `ﬃ` runs, and recomputes `symbol_font_suspect` before
+and after, refusing if it moved. Until then it is a search discipline:
+search both forms. Flagging 1,460 extracts would be the minted-key alarm.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers
