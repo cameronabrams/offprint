@@ -4766,7 +4766,13 @@ and `ĺ` all exist, so both sides compose in 17.3% of diaeresis cases and
 residue is vowel-vowel pairs: `Birkha¨user`, `Kra¨usslich`, `Europe´en`.
 **At file level: 881 of 1,006 affected extracts fully resolvable, 125 (12%)
 not.** So the shape is repair the 881 and refuse the 125 whole, never
-half-repair a file. The ring is the clean member (0% ambiguous; its
+half-repair a file — and the refused set is NAMED, not counted, which
+`library` had to ask for even though this repo already has that rule
+written down for minted keys. The refusals are also not neutrally
+distributed: 8.8% of them carry a findings record against 4.5% of the
+resolvable set, because the residue is European surnames and the HIV and
+membrane literature is dense with them. `Kra¨usslich` is stuck in 17
+extracts, reaching `WILK1996Glycoprotein` and `Caillat2021Structure`. The ring is the clean member (0% ambiguous; its
 "neither" cases are `37˚C` degree signs, refused without special-casing);
 the tilde stays excluded (67.3% compose on neither side, being maths).
 

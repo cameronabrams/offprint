@@ -1933,6 +1933,34 @@ leave them byte-identical — never half-repair a file, because a file with
 some names fixed and some not, and nothing saying which, is worse for a
 reader than either extreme.
 
+**The refused list is NAMED, never counted, and `library` had to ask for
+that — which means this file's own rule did not reach the one place it was
+most needed.** "A bare count sends the reader to a 2,758-item dry run to
+find out which" is already written here about `zotero_source`'s minted
+keys, and this session nonetheless reported "125 files refused" as though
+the number were the answer. A refusal is a standing condition: those
+extracts stay unsearchable afterwards, and the only useful form of that
+news is which ones.
+
+**And the refusals are not neutrally distributed**, which is `library`'s
+point and is measurable:
+
+| | extracts | carry a finding |
+|---|---|---|
+| refused | 125 | 11 (**8.8%**) |
+| resolvable | 881 | 40 (4.5%) |
+| unaffected | 1,930 | 102 (5.3%) |
+
+Roughly double the base rate on a small denominator, with a mechanism that
+explains it rather than chance: the residue is European surnames, and the
+HIV and membrane literature is dense with them. `Kra¨usslich` alone is
+stuck in 17 extracts and reaches `WILK1996Glycoprotein`,
+`Caillat2021Structure` and `Gangupomu2010All`. Of the refused set, 11 carry
+findings records and 6 are claim-ledger sources. **So "12% refused" is not
+12% of the reader's problem** — it is the slice they are most likely to
+hit. The list as of 2026-12-21 is
+`~/.local/state/fleet/drops/accent-refused-list-20261221.tsv`.
+
 Two asides the same measurement settled. **The ring is the clean member**:
 0% ambiguous, and its 3.5% "neither" are `37˚C` degree signs, correctly
 refused by the composition test without anyone special-casing them. **The
