@@ -2089,6 +2089,30 @@ standing warning — *a migration is at its most dangerous once it has
 succeeded* — arriving in the script written with that warning in its own
 docstring.
 
+**And the statement that nothing in the mirror was wrong was itself
+wrong**, which is the part of this to keep. 0.64.0 wrote `Ǻ` into
+`Ding2023Piperidine` and `Huggins2012Correlations` on its **first** run,
+from the mirror image of the strand case: a LEADING acute on an
+already-composed base, `Wavelength, ´Å`. `library` found it by counting
+the character and restored both from snapshot.
+
+**The residue audit could not have found it, and being thorough is what
+hid that.** It accounted for 100% of the remaining ligatures and all but
+four of the remaining marks — and the damage was in what the pass had
+ADDED. *What a pass creates is not visible in what it leaves behind*, and
+an audit that is exhaustive in one dimension reads as conclusive in all of
+them. `library`'s sentence is the keeper: *you checked what REMAINED; this
+was in what was CREATED.*
+
+So 0.64.2 makes the pass **state every character it minted**, counted,
+before anything is written — a reviewer reading `Ǻ U+01FA LATIN CAPITAL
+LETTER A WITH RING ABOVE AND ACUTE` beside `ü é Å` would have stopped the
+run. And minting a character with two diacritics is refused outright.
+That guard cannot fire today, since composing one mark onto a bare base
+never produces one; it is there for the next person who loosens
+`composes`, which is the exact edit that caused this. A test loosens it
+and proves the refusal fires.
+
 Two fixes, 0.64.1. `composes` refuses a base that already carries a
 diacritic, which is what makes the pass idempotent; a second dry run now
 reports 0 changed and 2,936 already clean. And a mark left beside an

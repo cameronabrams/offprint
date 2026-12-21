@@ -111,6 +111,7 @@ finding the whole corpus there is what a second pass looks like.
 import argparse
 import re
 import sys
+from collections import Counter
 import unicodedata as ud
 from datetime import datetime, timezone
 from pathlib import Path
@@ -237,7 +238,7 @@ def repair(raw: str) -> dict:
     generated, body = mm.split_generated(raw)
     is_ocr = "ocr: true" in generated[:600]
     res = {"ocr": is_ocr, "refusals": [], "lig": [], "acc": [],
-           "stranded": [], "flag_moved": "", "body": body,
+           "stranded": [], "flag_moved": "", "minted": "", "body": body,
            "generated": generated}
 
     new_body, lig = expand_ligatures(body)
@@ -269,6 +270,34 @@ def repair(raw: str) -> dict:
                for c in (new_body[m.start() - 1] if m.start() else "",
                          new_body[m.start() + 1]
                          if m.start() + 1 < len(new_body) else ""))]
+
+    # WHAT A PASS CREATES IS NOT VISIBLE IN WHAT IT LEAVES BEHIND.
+    #
+    # 0.64.0 wrote U+01FA into two files on its FIRST run, from a LEADING
+    # acute on an already-composed base -- `Wavelength, <U+00B4><U+00C5>`.
+    # This session audited the residue afterwards, accounted for 100% of the
+    # remaining ligatures and all but four of the remaining marks, and
+    # declared the mirror sound. It was not: the damage was in what the pass
+    # had ADDED, and a residue audit is blind to that by construction. The
+    # audit was thorough in the wrong dimension, which is what made it read
+    # as conclusive. `library` found it by counting the character.
+    #
+    # So the pass now states what it MINTED, and refuses outright to mint a
+    # character carrying two diacritics. Composing one mark onto a bare base
+    # can never produce one, so this cannot fire today -- it is here to catch
+    # the next person who loosens `composes`, which is exactly the edit that
+    # caused it.
+    minted = "".join(a for _, _, a in lig + acc)
+    doubled = sorted({c for c in minted
+                      if c.isalpha() and len(ud.normalize("NFD", c)) > 2})
+    if doubled:
+        res["flag_moved"] = ("would mint "
+                             + ", ".join(f"U+{ord(c):04X}" for c in doubled)
+                             + ", which carries two diacritics")
+        res["new_body"] = body
+        res["lig"], res["acc"] = [], []
+        return res
+    res["minted"] = minted
 
     if new_body != body:
         # The self-check the symbol re-read lacked until 0.61.0. Both flags are
@@ -332,6 +361,7 @@ def main() -> int:
 
     changed, clean, refused, moved, ocr_skipped = [], 0, [], [], 0
     stranded = []
+    minted = Counter()
     manifest = []
     for p in files:
         raw = p.read_text(encoding="utf-8", errors="replace")
@@ -348,6 +378,7 @@ def main() -> int:
             ocr_skipped += 1
         if r["stranded"]:
             stranded.append((p.stem, r["stranded"]))
+        minted.update(r["minted"])
         if not r["lig"] and not r["acc"]:
             clean += 1
             continue
@@ -383,6 +414,15 @@ def main() -> int:
         for k, why in refused:
             toks = ", ".join(sorted({t for _, t, _ in why})[:3])
             print(f"    {k}: {len(why)} undecidable ({toks})")
+    if minted:
+        # Every character this pass PUT INTO the mirror, counted. A reviewer
+        # reading this list would have seen U+01FA in the dry run, before
+        # anything was written.
+        print("\n  characters minted (what the pass ADDED, not what it left):")
+        for ch, n in sorted(minted.items(), key=lambda kv: -kv[1]):
+            print(f"    {n:8d}  {ch!r}  U+{ord(ch):04X}  "
+                  f"{ud.name(ch, 'unnamed')}")
+
     if stranded:
         # Named, with the text, because the only useful form of "something is
         # still wrong in N files" is which ones and what it looks like.

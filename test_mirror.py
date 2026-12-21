@@ -6431,6 +6431,34 @@ def main():
           "that the neighbour already carries a diacritic, not that it is a "
           "letter -- 37˚C would otherwise be 272 false reports")
 
+    # A LEADING acute on an already-composed base. 0.64.0 wrote U+01FA into
+    # two real files on its FIRST run from exactly this, and the residue
+    # audit that followed could not see it: what a pass CREATES is not
+    # visible in what it LEAVES BEHIND. `library` found it by counting the
+    # character.
+    lead = rc.repair("---\nt: 1\n---\n\nWavelength, \u00b4\u00c5 units\n")
+    check("\u01fa" not in lead["new_body"] and not lead["acc"],
+          f"a leading mark on an already-composed base mints nothing "
+          f"({lead['new_body'].strip()[-18:]!r})")
+    check(lead["stranded"], "and is reported as stranded rather than silently left")
+
+    _c_was = rc.composes
+    rc.composes = lambda l, m: len(rc.ud.normalize("NFC", l + m)) == 1
+    try:
+        regress = rc.repair("---\nt: 1\n---\n\nWavelength, \u00b4\u00c5 units\n")
+    finally:
+        rc.composes = _c_was
+    check(regress["flag_moved"] and "U+01FA" in regress["flag_moved"],
+          f"loosening `composes` back to the 0.64.0 rule is REFUSED by the "
+          f"two-diacritic guard ({regress['flag_moved']})")
+    check(regress["new_body"] == regress["body"],
+          "and nothing is written when it fires")
+
+    mint = rc.repair("---\nt: 1\n---\n\nMu\u00a8ller wrote a re\ufb01ned paper.\n")
+    check(set(mint["minted"]) == {"f", "i", "\u00fc"},
+          f"the pass states every character it MINTED, which is the audit a "
+          f"residue check cannot do ({sorted(set(mint['minted']))})")
+
     stamped = rc.stamp_generated("---\ntitle: \"x\"\npages: 4\n---\n", ["3 ligature(s)"])
     check("repaired: 3 ligature(s)" in stamped and stamped.count("---") == 2,
           f"the front matter RECORDS that the body was repaired after "
