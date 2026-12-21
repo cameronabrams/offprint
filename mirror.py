@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.62.0"
+__version__ = "0.63.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -2444,7 +2444,7 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
         # Not cosmetic: an unqualified file id from a second backend would collide
         # here and skip an extraction as "already done".
         note(f"  namespaced {migrated} attachment ids as {LEGACY_BACKEND}:<id>")
-    kept = stale_rules = 0
+    kept = stale_rules = kept_ocr = 0
     qual = lambda raw: qualify(raw, backend)
     fetched = skipped = failed = reused = unresolved = archived = 0
     withheld = 0
@@ -2692,6 +2692,54 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                            "title": doc.get("title", ""), "detail": detail})
                             text_target.unlink(missing_ok=True)
                     else:
+                        # An OCR'd extract exists BECAUSE an earlier pass judged
+                        # this text layer unusable. A later run reading that same
+                        # layer is not new information -- and the no-text guard
+                        # above cannot see the case, because it fires only when a
+                        # run reads NOTHING. On 2026-12-21 a library-wide
+                        # --reassess found a sliver in eleven image-only scans --
+                        # a title line, a JSTOR stamp -- cleared the threshold by
+                        # a hair, took this branch, and overwrote ten OCR'd
+                        # bodies with 88-94% less text. It reported 0 failed and
+                        # exited 0. Barre-Sinoussi 1983 and Popovic 1984 were two
+                        # of them.
+                        #
+                        # Key the guard on the FLAG, never on the size. The
+                        # obvious fix is a shrinkage check and it would have
+                        # waved through the worst case in the set:
+                        # Morel2001Proliferation GREW 85%, because what replaced
+                        # its body was symbol-font gibberish. Garbage is verbose.
+                        #
+                        # Keep-and-report rather than refuse: in the same run
+                        # Brugger2006Hiv-2 lost `ocr: true` and was genuinely
+                        # better, OCR having run its words together. So a person
+                        # has to look, and the escape hatch is in the message.
+                        existing = ""
+                        if text_target.exists():
+                            existing = text_target.read_text(encoding="utf-8",
+                                                             errors="replace")
+                        if "ocr: true" in existing[:400] and not from_ocr:
+                            kept_ocr += 1
+                            status, detail = "ocr", (
+                                f"kept the existing OCR'd extract "
+                                f"({content_of_extract(existing)} characters of body); "
+                                f"this run's plain read found {content}. An OCR'd "
+                                "extract means the text layer was already judged "
+                                "unusable, so reading it again is not news. If the "
+                                f"new read is genuinely better, delete text/{stem}.md "
+                                "and re-run.")
+                            report.append({"key": stem, "status": "ocr",
+                                           "title": doc.get("title", ""),
+                                           "detail": detail})
+                            known[qual(f["id"])] = {
+                                "filehash": f.get("filehash"), "status": status,
+                                "stem": stem, "rules": EXTRACT_RULES,
+                                "detail": detail, "pages": pages, "chars": chars}
+                            if seen % 25 == 0:
+                                save_json(state_path, state)
+                            if not from_disk:
+                                time.sleep(0.2)
+                            continue
                         status, detail = ("ocr", "read by OCR") if from_ocr else ("ok", "")
                         if garble and not from_ocr:
                             status, detail = "garbled", garble
@@ -2793,6 +2841,12 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
         note(f"  {stale_rules} extracts were produced under older extraction "
              f"rules (now {EXTRACT_RULES}). They are NOT re-examined by "
              "default; pass --reassess to re-read them under the current rules.")
+    if kept_ocr:
+        note(f"  ! {kept_ocr} OCR'd extracts were KEPT and NOT replaced: this "
+             "run's plain read of those attachments produced text, but an "
+             "earlier pass had already judged their text layer unusable and "
+             "OCR'd them. Listed above individually. A plain read is the "
+             "weaker reader; it does not get to overturn the stronger one.")
     if kept:
         note(f"  {kept} existing extracts were KEPT: this run read nothing "
              "from those attachments and an earlier pass had read something. "

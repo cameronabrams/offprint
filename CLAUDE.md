@@ -2014,6 +2014,57 @@ a grep of `text/` for a word containing `fi`, `fl`, `ff`, `ffi` or `ffl`
 must search both forms. Flagging 1,460 extracts would be the minted-key
 alarm.
 
+## A guard that fires on emptiness cannot see a sliver
+
+0.62.0's library-wide `--reassess` **destroyed ten OCR'd extracts and
+reported `0 failed`, exit 0.** `library` found it the same day, 2026-12-21,
+and restored them from a snapshot they had taken first. Barré-Sinoussi 1983
+(`Barresinoussi1983Isolation`) and Popovic 1984 (`Popovic1984Detection`)
+were two of the ten; the losses ran 88–94% of the body.
+
+The rule it broke is already in this file — *a run that reads nothing must
+not delete what an earlier run read* — and the guard written for it was
+working exactly as specified. **That is the whole lesson: the guard fires
+when a re-read produces NOTHING, and these produced a sliver.** An
+image-only scan's text layer typically holds a title line and a library
+stamp, which clears `MIN_CHARS_PER_PAGE`, so the run took the ordinary
+write path and never met the guard at all. A threshold written to
+distinguish "no text" from "text" cannot distinguish "no text" from "the
+wrong text".
+
+**Key it on the FLAG, never on the size, and the reason is one file.**
+The obvious fix is a shrinkage check, and it would have caught nine of the
+ten and waved through the worst: `Morel2001Proliferation` **GREW 85%**
+while being destroyed, because what replaced its body was symbol-font
+gibberish — `•ìê °£†•êîü °>C/`. **Garbage is verbose.** `library` found it
+only by enumerating `ocr: true -> not true`, which is the property that
+defines the damage rather than a proxy for it. Same family as the
+`shift_encoded` case: a defect that passes every test built on volume,
+because volume is not what is wrong.
+
+An `ocr: true` extract exists *because* an earlier pass judged that text
+layer unusable. A later run finding the same unusable layer is not new
+information, and **a plain read does not get to overturn a stronger
+reader's verdict** — which is 0.21.0's rule (*a status is the verdict of
+the reader that produced it*) with the inequality the other way up. The
+`--ocr` path is unaffected: a run that OCRs successfully replaces the old
+extract, because that reader is the equal one.
+
+**It keeps and reports rather than refusing, and that is not timidity.**
+In the same run `Brugger2006Hiv-2` lost `ocr: true` and is genuinely
+better — OCR had run its words together (`Withthiscomposition`) and the
+plain read is clean prose. So a person has to look, the kept extracts are
+named individually rather than counted, and the message carries the escape
+hatch: delete the extract and re-run. A guard whose only answer is "no"
+would have frozen that paper's bad extract in place forever.
+
+**The state is the aftershock and it is worth its own sentence.**
+`library` restored the bodies, but `state.json` had already recorded the
+0.62.0 read — so the files were correct and the *next* `--reassess` would
+have destroyed them again, from a library that looked repaired. A
+destructive run leaves two things to undo, and the one that is not in
+`text/` is the one nobody looks at.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in

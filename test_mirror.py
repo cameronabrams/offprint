@@ -4411,6 +4411,128 @@ def main():
           "a header-only extract is still removed, so a genuine no-text scan "
           "is reported rather than hidden behind an empty file")
 
+    # 2026-12-21, data loss in the wild. A library-wide --reassess under
+    # 0.62.0 took ELEVEN image-only scans whose text layer holds a sliver --
+    # a title line, a JSTOR stamp -- and overwrote their OCR'd bodies with
+    # it, losing 88-94%. It reported 0 failed and exited 0. The guard above
+    # could not see it: that one fires only when a run reads NOTHING, and a
+    # sliver clears the threshold. Barre-Sinoussi 1983 and Popovic 1984 were
+    # two of the ten.
+    print("\nan OCR'd extract is not overwritten by a plain re-read")
+    sliver = pymupdf.open()
+    _sp = sliver.new_page()
+    _sp.insert_text((72, 72), "Isolation of a T-Lymphotropic Retrovirus from a "
+                              "Patient at Risk for AIDS", fontsize=11)
+    _sp.insert_text((72, 96), "Reproduced by JSTOR with the permission of the "
+                              "copyright holder. Further reproduction is "
+                              "prohibited.", fontsize=8)
+    sliver_bytes = sliver.tobytes()
+    sliver.close()
+    _sl_body, _sl_pages, _sl_chars, sl_content, _a, _b, _c, _d, _e = \
+        mm.extract_pdf_text(sliver_bytes)
+    check(sl_content > mm.MIN_CHARS_PER_PAGE * max(_sl_pages, 1),
+          f"the sliver CLEARS the no-text threshold, as the real ones did "
+          f"({sl_content} content chars) -- so the existing guard cannot reach it")
+
+    ocr_head = ("---\ntitle: \"Isolation of a T-Lymphotropic Retrovirus\"\n"
+                "ocr: true\npages: 4\n---\n\n")
+    big_ocr = ocr_head + ("A retrovirus belonging to the family of recently "
+                          "discovered human T-cell leukemia viruses. " * 40)
+    bfiles = {"d1": [{"id": "b1", "mime_type": "application/pdf", "filehash": "hb"}]}
+    bkey = {mm.qualify("d1", backend="zotero"): "Barresinoussi1983Isolation"}
+
+    bdir = tmp / "ocr-sliver"
+    (bdir / "text").mkdir(parents=True)
+    (bdir / "pdf").mkdir(parents=True)
+    (bdir / "pdf" / "Barresinoussi1983Isolation.pdf").write_bytes(sliver_bytes)
+    (bdir / "text" / "Barresinoussi1983Isolation.md").write_text(big_ocr, encoding="utf-8")
+    bst = {}
+    bcap = io.StringIO()
+    with contextlib.redirect_stdout(bcap):
+        bf, _bs, _bx, brep = mm.harvest_attachments(
+            fetch_via(NoNetwork()), bfiles, bkey, {"d1": DOCS[0]}, bdir, bst,
+            "text", backend="zotero", reassess=True)
+    kept_text = (bdir / "text" / "Barresinoussi1983Isolation.md").read_text(encoding="utf-8")
+    check(kept_text == big_ocr,
+          "an OCR'd extract survives a plain re-read that returns a SLIVER, "
+          "byte for byte")
+    check(bf == 0, f"and it is not counted as an extraction ({bf})")
+    check(bst["files"][mm.qualify("b1", backend="zotero")]["status"] == "ocr",
+          "the state still records it as ocr")
+    brows = [r for r in brep if r["status"] == "ocr"]
+    check(brows and "kept the existing OCR" in brows[0]["detail"],
+          f"the report says it was kept and why "
+          f"({brows[0]['detail'][:60] if brows else None})")
+    check("delete text/Barresinoussi1983Isolation.md" in (brows[0]["detail"] if brows else ""),
+          "and names the escape hatch, since one file in the real set was "
+          "genuinely better after the plain read")
+    check("OCR'd extracts were KEPT and NOT replaced" in bcap.getvalue(),
+          f"the RUN says so, rather than reporting a clean success as 0.62.0 did "
+          f"({bcap.getvalue().strip()[-60:]})")
+
+    # The case that defeats the obvious fix. Morel2001Proliferation GREW 85%
+    # while being destroyed, because what replaced its body was symbol-font
+    # gibberish, and garbage is verbose. A guard keyed on shrinkage catches
+    # nine of the ten and waves the worst one through.
+    mdir = tmp / "ocr-grew"
+    (mdir / "text").mkdir(parents=True)
+    (mdir / "pdf").mkdir(parents=True)
+    (mdir / "pdf" / "Morel2001Proliferation.pdf").write_bytes(pdf_bytes)
+    small_ocr = ocr_head + ("Proliferation of lymphocytes was measured. " * 3)
+    (mdir / "text" / "Morel2001Proliferation.md").write_text(small_ocr, encoding="utf-8")
+    mfiles = {"d1": [{"id": "m1", "mime_type": "application/pdf", "filehash": "hm"}]}
+    mst = {}
+    with contextlib.redirect_stdout(io.StringIO()):
+        mm.harvest_attachments(
+            fetch_via(NoNetwork()), mfiles,
+            {mm.qualify("d1", backend="zotero"): "Morel2001Proliferation"},
+            {"d1": DOCS[0]}, mdir, mst, "text", backend="zotero", reassess=True)
+    grew = (mdir / "text" / "Morel2001Proliferation.md").read_text(encoding="utf-8")
+    check(grew == small_ocr,
+          "an OCR'd extract survives even when the plain re-read is LARGER: "
+          "the guard is keyed on the flag, never on the size")
+
+    # No regression: an ordinary extract is still replaced on a reassess.
+    ndir = tmp / "ocr-plain-existing"
+    (ndir / "text").mkdir(parents=True)
+    (ndir / "pdf").mkdir(parents=True)
+    (ndir / "pdf" / "Muller2020Yield.pdf").write_bytes(pdf_bytes)
+    (ndir / "text" / "Muller2020Yield.md").write_text(
+        "---\ntitle: \"x\"\nocr: false\n---\n\nold body\n", encoding="utf-8")
+    nst = {}
+    with contextlib.redirect_stdout(io.StringIO()):
+        mm.harvest_attachments(
+            fetch_via(NoNetwork()),
+            {"d1": [{"id": "n1", "mime_type": "application/pdf", "filehash": "hn"}]},
+            {mm.qualify("d1", backend="zotero"): "Muller2020Yield"},
+            {"d1": DOCS[0]}, ndir, nst, "text", backend="zotero", reassess=True)
+    check("old body" not in (ndir / "text" / "Muller2020Yield.md").read_text(encoding="utf-8"),
+          "an extract that is NOT ocr: true is still replaced, so the guard "
+          "is not a blanket refusal to re-extract")
+
+    # And --ocr still gets through: the guard blocks the weaker reader only.
+    gdir = tmp / "ocr-allowed"
+    (gdir / "text").mkdir(parents=True)
+    (gdir / "pdf").mkdir(parents=True)
+    (gdir / "pdf" / "Weeks1971Role.pdf").write_bytes(scan_bytes)
+    (gdir / "text" / "Weeks1971Role.md").write_text(big_ocr, encoding="utf-8")
+    gst = {}
+    _ocr_keep = mm.ocr_pdf_text
+    mm.ocr_pdf_text = lambda data: ("a freshly OCR'd reading of the page " * 30, 1050)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            mm.harvest_attachments(
+                fetch_via(NoNetwork()),
+                {"d1": [{"id": "g1", "mime_type": "application/pdf", "filehash": "hg"}]},
+                {mm.qualify("d1", backend="zotero"): "Weeks1971Role"},
+                {"d1": DOCS[0]}, gdir, gst, "text", backend="zotero",
+                ocr=True, reassess=True)
+    finally:
+        mm.ocr_pdf_text = _ocr_keep
+    check("freshly OCR'd" in (gdir / "text" / "Weeks1971Role.md").read_text(encoding="utf-8"),
+          "a run that OCRs successfully still replaces the old OCR'd extract: "
+          "the guard stops the weaker reader, not the equal one")
+
     print("\n--ocr must reach the scans it exists to recover")
 
     # The destructive run left 110 entries as status=no-text. That is in
