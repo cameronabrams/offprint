@@ -194,6 +194,35 @@ corresponding-author footnote spliced into the middle of a body sentence
 (`Salzwedel1993Expression`, `Kinloch2002Toughening`).
 
 
+### `accents:` — an accent that became a character of its own
+
+Some publishers emit a diacritic as a separate character beside the letter it
+belongs to, so **Brügger** arrives as `Br€ugger`, **Noël** as `No€el` and
+**Schrödinger** as `Schr€odinger`. Nothing is missing: the name is all there,
+one character too long and in the wrong order.
+
+```
+accents: 11 detached diacritic(s) (Br€ugger, Kr€ausslich, M€ucksch)
+```
+
+Two consequences, and the second is the one that bites quietly:
+
+- A name copied out of the extract is **misspelled**.
+- A search of the extract for the **correct** spelling returns nothing rather
+  than a match. That is true of your own grep, of a reference list, and of
+  `citemap.py`, which matches deposited references to our citation keys by
+  surname — so `Kr€oger` never finds Kröger.
+
+Read the name off the rendered page before citing it. As with the other two
+flags, **absence means not assessed**; and note that the glyph sits before
+its letter in `Br€ugger` but after it in `Ru€egg`, so nothing is substituted
+— even one publisher is not consistent about where it goes.
+
+Separately, and **not** flagged: the same thing happens with ordinary spacing
+accents across a much larger part of the library — `Mu¨ller`, `Nose´`, `A˚`
+for Ångström. Those are not reported anywhere yet. Treat an unusual-looking
+name in any extract as worth checking against the page.
+
 ## What a paper cites
 
 ```

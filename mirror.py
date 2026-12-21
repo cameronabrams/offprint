@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.61.0"
+__version__ = "0.62.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -1694,6 +1694,79 @@ SYMBOL_DELTA_TOKEN = re.compile(r"(?<!&)\bD([GHSCV][a-z]{2,})\b")
 # Four or more ffi ligatures in a row: a square-root vinculum, never a word.
 SYMBOL_LIGATURE = re.compile("\ufb03{4,}")
 
+# A DIACRITIC THAT BECAME A CHARACTER OF ITS OWN, which is a third hazard and
+# deliberately NOT a fourth route of the flag below. `library` asked for it as
+# its own flag on 2026-12-21 and the reasoning is theirs: what this damages is
+# an author's NAME, so the remedy a reader needs is not "render the equation"
+# but "do not trust this spelling, and do not expect a search for the right
+# one to find it". `Pinto2019Structural` reads `Br€ugger`, `Kr€ausslich`,
+# `No€el` and `Sch€atzle` for Brügger, Kräusslich, Noël and Schätzle.
+#
+# The cost is not cosmetic. `citemap.py` resolves a deposited reference to one
+# of our citation keys by matching SURNAMES, so `Kr€oger` never matches
+# Kröger, and a grep of `text/` for the correctly spelled name returns a
+# confident zero -- which is this repo's oldest failure shape, in the one
+# place a reader is least likely to suspect it.
+#
+# **The gate is the glyph next to a letter, and it is measured.** Across the
+# 2,929 extracts in the live library `€` adjacent to a letter appears in 94 of
+# them, and the followers are overwhelmingly the vowel of a European surname:
+# `€o` 120, `€u` 83, `€a` 70. A bare `€` with a space around it -- a real
+# currency amount, or the set-membership sign some extracts use it for -- is
+# 46 further files and is NOT matched. Adjacency is the whole test.
+#
+# **Nothing is substituted here either**, for the usual reason: the glyph
+# sits BEFORE its letter in `Br€ugger` and AFTER it in `Ru€egg`, so even this
+# one publisher does not place it consistently, and a repair would have to
+# guess which letter each mark belongs to.
+DETACHED_ACCENT = re.compile(r"(?:\w*\u20ac\w+|\w+\u20ac\w*)")
+ACCENT_GLYPH = re.compile(r"\u20ac(?=[^\W\d_])|(?<=[^\W\d_])\u20ac")
+
+
+def detached_accents(body: str) -> str:
+    """Evidence that this extract writes accents as separate characters.
+
+    Returns what was found, or "" for nothing found. A pure function of the
+    BODY, the same property `symbol_font_suspect` has and for the same
+    reason: an extract already on disk can be judged without bytes this
+    library mostly no longer holds.
+    """
+    hits = ACCENT_GLYPH.findall(body)
+    if not hits:
+        return ""
+    tokens = sorted({m.group(0) for m in DETACHED_ACCENT.finditer(body)})
+    shown = ", ".join(tokens[:3])
+    return (f"{len(hits)} detached diacritic(s)"
+            + (f" ({shown})" if shown else ""))
+
+
+def detached_accent_banner(key: str, accents: str, pdf: str,
+                           where: str) -> str:
+    """The warning above an extract whose accents came adrift.
+
+    Its own banner rather than a clause of `symbol_font_banner`, because the
+    instruction a reader needs is different. There the advice is to render
+    the page before quoting an equation; here the characters are a name, the
+    page will render it correctly, and the thing to know is that the SPELLING
+    in this file is wrong and that searching the file for the right spelling
+    will quietly fail.
+    """
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    return (
+        "> **Accented letters in this file are split in two.** This paper's "
+        "typesetting emits a diacritic as a character of its own beside the "
+        "letter it belongs to, so Brügger arrives as `Br€ugger` and Noël as "
+        "`No€el`. **Nothing is missing and nothing reads as broken** — the "
+        "name is all there, in the wrong order, one character too long. Two "
+        "consequences: a name copied out of this file is MISSPELLED, and a "
+        "search of this file for the correctly spelled name returns nothing "
+        "rather than a match, so a reference list, an author search and "
+        "`citemap.py`'s surname matching can all come back confidently "
+        f"empty. Read the name off the page with {page} before citing it. "
+        f"Found: {accents}."
+    )
+
 
 def symbol_font_suspect(body: str) -> str:
     """Evidence that this extract's characters stand for other characters.
@@ -1907,6 +1980,17 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     suspect = "" if ocr else symbol_font_suspect(body)
     if suspect:
         front.append(f"symbol_font: {suspect}")
+    # THE THIRD BODY FLAG, and a separate key for the same reason the second
+    # one was: `symbol_font:` is a character standing for another character,
+    # this is a character standing BESIDE the one it belongs to, and what
+    # they damage is different -- an equation there, a name here. Excluded
+    # for an OCR extract on the same grounds as `symbol_font:`: a stray `€`
+    # in a scan is a misread glyph, not a font emitting its accents loose,
+    # and the banner would then name a cause its test had not checked.
+    # Measured, the OCR extracts that carry one read `SCI€NCE` and `RXR€SSICN`.
+    accents = "" if ocr else detached_accents(body)
+    if accents:
+        front.append(f"accents: {accents}")
     # READING ORDER, and both halves are written. The repaired count is here
     # because a re-cut page's text differs from what every earlier version of
     # this tool wrote for the same bytes, and the extract is the only place
@@ -2008,6 +2092,8 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # character, it is only harder to see.
     if dropped:
         front += [dropped_banner(key, dropped, pdf, where), ""]
+    if accents:
+        front += [detached_accent_banner(key, accents, pdf, where), ""]
     check = ("check the PDF itself before quoting either" if pdf != "local"
              else f"check the PDF itself before quoting either, on {where}")
     front += [

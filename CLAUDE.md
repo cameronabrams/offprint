@@ -1619,6 +1619,92 @@ prompted it**, which is pdftotext's line order on a page whose PyMuPDF spans
 are in perfect order. Not built. If it is ever revisited it needs rotation
 handling before anything else.
 
+## A character standing beside the one it belongs to
+
+The fourth member of the family, and `library` specified its shape rather
+than asking for it: **its own flag, with its own wording, not a fourth
+`symbol_font:` route.** Their argument, 2026-12-21, is the right one and it
+is worth keeping because it generalizes. What this damages is an author's
+NAME, so the instruction a reader needs is not "render the equation" but
+"this spelling is wrong, and a search of this file for the right one will
+quietly fail". A clause bolted onto a banner about equations would have
+given the wrong remedy in the right place.
+
+It also dissolved the objection this session raised against building it at
+all. `symbol_font_suspect` is a pure function of the body, so it CAN be
+swept into the 2,929 extracts already on disk — which means adding a route
+to it would leave the 559 extracts swept on 2026-12-18 under-reporting
+against anything written afterwards. A new key starts clean and has nothing
+to be inconsistent with. **An objection to widening a flag is not an
+objection to the finding behind it**, and the fix was a different container,
+not a smaller claim.
+
+`Pinto2019Structural` reads `Br€ugger`, `Kr€ausslich`, `No€el` and
+`Sch€atzle` for Brügger, Kräusslich, Noël and Schätzle: the publisher emits
+the diacritic as a character of its own beside the letter it belongs to.
+Nothing is missing and the name is all there, one character too long and in
+the wrong order.
+
+**The cost is not cosmetic, and it lands somewhere this repo already
+depends on.** `citemap.py` resolves a deposited reference to one of our
+citation keys by matching SURNAMES, so `Kr€oger` never matches Kröger — and
+a grep of `text/` for the correct spelling returns a confident zero, which
+is the oldest failure shape in this file arriving where a reader is least
+likely to suspect it.
+
+Three properties, each measured on the live library:
+
+- **Adjacency to a letter is the whole test**, because a bare `€` is a real
+  currency amount and, in some extracts, the set-membership sign. 101
+  extracts fire; **29 hold a euro sign and correctly stay silent.** The
+  followers are overwhelmingly the vowel of a European surname — `€o` 120,
+  `€u` 83, `€a` 70.
+- **Both sides are matched**, because even one publisher is inconsistent:
+  the glyph sits before its letter in `Br€ugger` and after it in `Ru€egg`.
+  That inconsistency is also why nothing is substituted — a repair would
+  have to guess which letter each mark belongs to.
+- **Not assessed for an OCR extract**, the same exclusion `symbol_font:`
+  has and for the same reason: a stray `€` in a scan is a misread glyph, not
+  a font emitting its accents loose. Measured, the OCR extracts that hold
+  one read `SCI€NCE` and `RXR€SSICN`. Zero OCR extracts trip it, so the
+  exclusion is about what the flag would MEAN, not about volume.
+
+### The much larger class behind it, measured and NOT built
+
+`€` is one publisher's corner of something far bigger, and the numbers are
+the reason this release did not quietly widen to cover it. A **spacing**
+diacritic sitting next to the letter it belongs to, where the two compose to
+a real precomposed character, appears across the live library like this:
+
+| mark | extracts | occurrences | commonest |
+|---|---|---|---|
+| diaeresis `¨` | 666 | 3,922 | `Mu¨ller` ×375, `Scha¨ffer` ×108, `fu¨r` ×101 |
+| acute `´` | 554 | 2,948 | `Nose´` ×150, `Universite´`, `Kale´` |
+| ring `˚` | 360 | 5,467 | `A˚` (Ångström) ×5,103 |
+| tilde `˜` | 145 | 721 | `n˜` ×182 |
+
+`Nose´-Hoover` and `Kale´` are in that list, which is to say the thermostat
+and a NAMD author are both unfindable by their real spellings.
+
+**Three things to settle before any of it is built, and none is this
+session's to settle.**
+
+- **The grave accent and the macron are noise and must be excluded.** A
+  bare backtick next to a letter fires on 1,529 extracts and is a quote mark
+  or a math artifact (`` `D ``, `` `g ``); `¯u` is an overbar, which is
+  correct notation. A rule that only asks "do these compose?" admits both —
+  composition is necessary and nowhere near sufficient.
+- **The circumflex and the tilde are ambiguous by construction.** `Gˆ` and
+  `x˜` are math hats and are right as they stand; `Coˆte` and `n˜` are
+  broken accents. Same glyph, same adjacency, opposite verdicts.
+- **This one is REPAIRABLE and the others were not**, which makes it a
+  different decision altogether. `u` + `¨` → `ü` is Unicode NFC
+  composition: deterministic, reversible, no font-specific table, no second
+  reader. So the question is not whether to flag ~900 extracts but whether
+  to rewrite them — a quarter to a third of the mirror, touching every
+  stored quote in `findings/`. **That is Cameron's call, and it is the
+  largest body change anyone has proposed here.**
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in

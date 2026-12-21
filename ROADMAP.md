@@ -4656,6 +4656,39 @@ the library's call, not a side effect of this one.
 `EXTRACT_RULES` goes to 5. As with 4, nothing reaches the extracts already on
 disk: both halves need the PDF.
 
+### An accent that became a character of its own — 0.62.0
+
+0.61.0 measured this and declined it on two grounds; `library` accepted the
+first and dissolved the second the same day. The hazard is a corrupted
+author NAME, not an unquotable equation, so it needs its own wording — and
+giving it its own key rather than a fourth `symbol_font:` route is exactly
+what keeps the 559 extracts swept on 2026-12-18 internally consistent. An
+objection to widening a flag was not an objection to the finding.
+
+`accents:` fires on a diacritic emitted as a character beside its letter:
+`Br€ugger`, `No€el`, `Schr€odinger`. **101 of 2,935 extracts fire and the 29
+that hold a bare euro sign — real money, or set membership — correctly stay
+silent**, because adjacency to a letter is the whole test. Both sides are
+matched, since the glyph precedes its letter in `Br€ugger` and follows it in
+`Ru€egg`; that same inconsistency is why nothing is substituted. Not
+assessed for an OCR extract, where a stray `€` is a misread glyph.
+
+What it costs when it is missed: `citemap.py` matches deposited references
+to our citation keys by surname, so `Kr€oger` never matches Kröger, and a
+grep of `text/` for the right spelling returns a confident zero.
+
+**The larger class is measured and deliberately not built.** Ordinary
+spacing accents do the same thing far more widely — diaeresis in 666
+extracts (`Mu¨ller` ×375), acute in 554 (`Nose´` ×150, `Kale´`), ring in 360
+(`A˚` ×5,103). Three things have to be settled first and none of them is the
+tool's to settle: the grave and the macron are noise and must be excluded
+(1,529 extracts, mostly quote marks and overbars); the circumflex and tilde
+are genuinely ambiguous (`Gˆ` is a math hat, `Coˆte` is broken); and
+**unlike every other member of this family it is REPAIRABLE** — `u` + `¨` →
+`ü` is NFC composition, deterministic and reversible. So the real question
+is whether to rewrite a quarter to a third of the mirror, which would move
+every stored quote in `findings/`. Cameron's call.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

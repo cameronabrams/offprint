@@ -921,6 +921,44 @@ def main():
     check(mm.symbol_font_suspect("the e\ufb03cient di\ufb00usion coe\ufb03cient") == "",
           "but ordinary ligatures inside words are not")
 
+    print("\nA diacritic that became a character of its own is its own flag")
+    # library, 2026-12-21, asked for this as a SEPARATE flag rather than a
+    # fourth symbol_font route, and the reasoning is theirs: what it damages
+    # is an author's name, so the remedy a reader needs is different -- not
+    # "render the equation" but "this spelling is wrong and searching for the
+    # right one will quietly fail". Keeping it separate also leaves the 559
+    # already-swept symbol_font extracts internally consistent.
+    names = ("simulations (Br\u20acugger et al., 2006) following Kr\u20acausslich "
+             "and No\u20acel, with Schr\u20acodinger dynamics")
+    got = mm.detached_accents(names)
+    check(got.startswith("4 detached diacritic(s)") and "Br\u20acugger" in got,
+          f"a detached diacritic is counted and its tokens named ({got!r})")
+    # THE FALSE POSITIVE THAT DECIDES THE RULE. A bare euro sign is a real
+    # currency amount in this library, and some extracts use it for the
+    # set-membership sign. 29 extracts hold one and must stay silent;
+    # adjacency to a letter is the whole test.
+    check(mm.detached_accents("the reagent cost \u20ac50, and n \u20ac S for all n") == "",
+          "a euro sign with space around it is money or set membership, not an accent")
+    check(mm.detached_accents("Molecular dynamics of the membrane") == "",
+          "and a body with no such glyph says nothing at all")
+    # It sits BEFORE its letter in Br€ugger and AFTER it in Ru€egg -- even one
+    # publisher is inconsistent about which, which is why nothing is
+    # substituted and why both directions have to be caught.
+    check(mm.detached_accents("Gros & Ru\u20acegg, 1987") != "",
+          "the glyph is caught on the other side of its letter too")
+
+    acc = mm.text_document(DOCS[0], "Pinto2019Structural", names, 5, 400)
+    check("accents: 4 detached diacritic(s)" in acc,
+          "the front matter carries it under its own key")
+    check("symbol_font:" not in acc,
+          "and NOT under symbol_font:, which is a different hazard")
+    check("Accented letters in this file are split in two" in acc
+          and "citemap.py" in acc,
+          "the banner names the consequence: a search for the right spelling fails")
+    d_ocr_acc = mm.text_document(DOCS[0], "K", names, 5, 400, ocr=True)
+    check("accents:" not in d_ocr_acc,
+          "an OCR extract is not assessed -- a stray euro there is a misread glyph")
+
     # In the file. The flag is its own key: `symbols:` is what the extraction
     # RUN could not map, this is what is visibly wrong with the BODY, and a
     # re-extraction can clear the first and never the second.
