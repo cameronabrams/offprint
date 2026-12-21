@@ -213,6 +213,20 @@ Two consequences, and the second is the one that bites quietly:
   `citemap.py`, which matches deposited references to our citation keys by
   surname — so `Kr€oger` never finds Kröger.
 
+Across the library this produces a **confident partial** rather than an empty
+result, which is worse: measured on extract bodies, a search for `Nosé` finds
+55 and misses 65, `Müller` finds 73 and misses 92, `Kalé` finds 10 and misses
+27. An empty result makes you search again; a 55-hit result does not.
+
+**And a hit on the correct spelling does not mean that file is clean.** The
+`authors:` line in an extract's front matter is generated from Zotero, so it
+is spelled correctly even when every occurrence in the paper's own text is
+broken — which is what happens whenever the person is an author of the paper
+as well as cited in it. `Bordat2002Shear` reads `Müller-Plathe` on line 4 and
+`Mu¨ller-Plathe` everywhere below it. More generally: a `grep` of `text/` can
+match something this tool wrote rather than something the paper says, and
+nothing in the result tells you which.
+
 Read the name off the rendered page before citing it. As with the other two
 flags, **absence means not assessed**; and note that the glyph sits before
 its letter in `Br€ugger` but after it in `Ru€egg`, so nothing is substituted

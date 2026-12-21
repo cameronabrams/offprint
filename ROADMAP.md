@@ -4697,11 +4697,23 @@ the quotes are body prose. A quantity used to argue against an action has to
 be measured before it is used.
 
 The argument for it is also stronger than the one given: the correct
-spelling returns a confident PARTIAL, not nothing. `Nosé` matches 55
-extracts and misses 65, with no overlap between the sets. An empty result
-provokes a second search; a 55-hit result does not. Whatever runs must write
-a manifest of what it changed and be verified by a body diff against a
-snapshot, not by grepping its own flag.
+spelling returns a confident PARTIAL, not nothing. An empty result provokes
+a second search; a 55-hit result does not. Completeness is per name, not a
+constant — measured on bodies, `Kalé` 27%, `Müller` 44%, `Nosé` 46%,
+`Schrödinger` 66%.
+
+The claim that the two sets never overlap was also this session's, and it
+was a subset reported as the whole: true of `Nosé` and `Schrödinger`, false
+for `Müller` (20 files) and `Kalé` (1). `library` caught it. Measuring where
+the overlap sits makes the warning sharper rather than weaker — in the BODY
+it is zero for all four, and those 21 files carry the correct spelling only
+in the generated `authors:` front matter, which comes from Zotero. So a file
+holding the right spelling is not thereby clean, and a `grep -rl text/` hit
+can be on text this tool wrote rather than on the paper. That last one is
+wider than accents and recomposition will not fix it.
+
+Whatever runs must write a manifest of what it changed and be verified by a
+body diff against a snapshot, not by grepping its own flag.
 
 ## Deliberately not doing
 

@@ -1724,14 +1724,50 @@ measured before it is used**, not after someone questions it.
 
 **And the argument FOR it is stronger than the one this session made.** The
 framing here was findability: a search for the correct spelling returns
-nothing. Measured, it returns a confident PARTIAL. `Nosé` matches 55
-extracts and misses 65, and those two sets **do not overlap at all**;
-`Schrödinger` matches 46 and misses 24, also disjoint; `Kalé` matches 11 and
-misses 26. So a search for the Nosé-Hoover thermostat in this library comes
-back 46% complete with nothing saying so. **An empty result provokes a
-second search and a 55-hit result does not** — `library`'s sentence, and it
-is the one to put in front of a reader. Same family as the `gp41`/`gp4l`
-case, an order of magnitude wider.
+nothing. Measured, it returns a confident PARTIAL. **An empty result
+provokes a second search and a 55-hit result does not** — `library`'s
+sentence, and it is the one to put in front of a reader. Same family as the
+`gp41`/`gp4l` case, an order of magnitude wider.
+
+**Completeness is per NAME, not a constant**, measured on the body:
+
+| name | body says it right | body says it wrong | findable |
+|---|---|---|---|
+| `Kalé` | 10 | 27 | 27% |
+| `Müller` | 73 | 92 | 44% |
+| `Nosé` | 55 | 65 | 46% |
+| `Schrödinger` | 46 | 24 | 66% |
+
+**This session first wrote that the two sets "do not overlap at all", and
+that was a subset reported as the whole.** `Nosé` and `Schrödinger` have
+zero whole-file overlap; `Müller` has 20 files holding both spellings and
+`Kalé` has 1. The 20 was on screen in this session's own measurement and
+was not carried forward, because disjointness made the cleaner argument —
+which is this repo's standing failure shape arriving in a sentence written
+to describe a failure shape. `library` caught it and asked the obvious next
+question, which neither of us had asked.
+
+**The answer makes the warning sharper, not weaker: in the BODY the overlap
+is zero for all four names.** Every one of those 21 files has the correct
+spelling *only in the generated front matter* — offprint's own `authors:`
+line, which comes from Zotero and Crossref — while every occurrence in the
+paper's own text is broken. `library` named the mechanism before measuring
+it: it happens when the person is an AUTHOR of the paper as well as cited
+in it. `Bordat2002Shear` has `authors: "Bordat, Patrice; Müller-Plathe,
+Florian"` on line 4 and `Mu¨ller-Plathe` in the title, the running head of
+every page, and the reference list.
+
+Two things follow, and the second is wider than accents.
+
+- **A file containing the correct spelling is not evidence that file is
+  clean.** It may be clean, or it may be a file in which the tool spelled
+  the name and the paper never did.
+- **A `grep -rl text/` hit can be on text this tool generated rather than
+  on the paper.** The library's own instructions prescribe that grep for
+  subject search, and `split_generated` exists precisely because the two
+  halves are different kinds of claim. Nothing in a grep result says which
+  half it matched. That is not an accent problem and it is not fixed by
+  recomposition.
 
 **Whatever eventually runs must write a manifest of every file and offset it
 changed.** NFC is deterministic and so the repair is reversible in
