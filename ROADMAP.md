@@ -4708,9 +4708,18 @@ for `Müller` (20 files) and `Kalé` (1). `library` caught it. Measuring where
 the overlap sits makes the warning sharper rather than weaker — in the BODY
 it is zero for all four, and those 21 files carry the correct spelling only
 in the generated `authors:` front matter, which comes from Zotero. So a file
-holding the right spelling is not thereby clean, and a `grep -rl text/` hit
-can be on text this tool wrote rather than on the paper. That last one is
-wider than accents and recomposition will not fix it.
+holding the right spelling is not thereby clean.
+
+The companion claim — that a `grep -rl text/` hit can be on generated text —
+was true and unquantified, which `library` then measured: **1 front-matter-
+only hit in 3,088 across 14 real search terms, and zero for author
+surnames**, so a subject grep is essentially safe and should not be
+distrusted wholesale. It is NOT safe in two places neither of us had tested:
+a journal's full name (`Proceedings of the National Academy` 202 of 235,
+because `source:` spells out what the paper abbreviates) and any word the
+generated banners use (`page markers` 2,935 of 2,935, `Symbol font` 561).
+That last tier grows every time a banner is added here, and three were added
+in three days.
 
 Whatever runs must write a manifest of what it changed and be verified by a
 body diff against a snapshot, not by grepping its own flag.

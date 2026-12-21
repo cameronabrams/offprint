@@ -1763,11 +1763,38 @@ Two things follow, and the second is wider than accents.
   clean.** It may be clean, or it may be a file in which the tool spelled
   the name and the paper never did.
 - **A `grep -rl text/` hit can be on text this tool generated rather than
-  on the paper.** The library's own instructions prescribe that grep for
-  subject search, and `split_generated` exists precisely because the two
-  halves are different kinds of claim. Nothing in a grep result says which
-  half it matched. That is not an accent problem and it is not fixed by
-  recomposition.
+  on the paper.** `split_generated` exists precisely because the two halves
+  are different kinds of claim, and nothing in a grep result says which half
+  it matched. That is not an accent problem and recomposition does not fix
+  it.
+
+**That second one was written unquantified and measures three different
+ways, which is the same mistake as the "every stored quote" above with the
+sign flipped — an unqualified "can" reads as "often".** `library` measured
+it the same day and this session reproduced their figure exactly. The
+honest form is three tiers, not one sentence:
+
+| what you search for | front-matter-only share | why |
+|---|---|---|
+| subject terms, author surnames | **~0%** | 1 front-matter-only hit in 3,088, across 14 real terms; author surnames zero, because a name in `authors:` is nearly always in the title page and the references too |
+| a journal's full name | **74–86%** | `Proceedings of the National Academy` 202 of 235, `Journal of Molecular Biology` 56 of 76 — `source:` spells out what the paper itself abbreviates to PNAS and J. Mol. Biol. |
+| words the generated BANNERS use | **~100%** | `page markers` 2,935 of 2,935, `Symbol font` 561, `look-alike` 544, `rendered page` 96 |
+
+**So the library's prescribed `grep -rl text/` for subject search is
+essentially safe and should not be distrusted wholesale** — `library`'s
+point, and the reason to state the tiers rather than the warning. The one
+front-matter-only hit in their set is `Patra2005Lateral`, whose `title:`
+line carries "pressure profiles" and whose body does not.
+
+**The third tier is self-inflicted and this session made it worse.** Every
+banner added here enlarges the set of words that answer a grep with a wall
+of false hits, and three were added in three days. `look-alike` and `Symbol
+font` are sentences written in 0.58.0 that now match 544 and 561 extracts
+apiece. Anyone searching for papers *about* symbol fonts gets every file
+this tool warned about instead. Not a reason to stop writing banners — it
+is a reason to keep their vocabulary unlike the vocabulary of the
+literature, and to check a new banner's distinctive phrases against `text/`
+before shipping it.
 
 **Whatever eventually runs must write a manifest of every file and offset it
 changed.** NFC is deterministic and so the repair is reversible in
