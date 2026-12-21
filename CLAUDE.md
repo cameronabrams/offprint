@@ -2224,10 +2224,23 @@ the one line that was not. `library` found it by reconciling 491 + 2 =
 same shape as the residue audit two sections up and as grepping
 `locator:` out of `findings/` and losing the RETRACTED records that
 explain them. **A filter chosen for the category you expect removes the
-evidence that the category is wrong.** The guard against it is the one
-`library` used: make the numbers reconcile, and chase the gap rather than
-rounding past it. Two numbers that are nearly equal are still two
-different numbers.
+evidence that the category is wrong.**
+
+**The guard is not "make the totals reconcile", and `library` corrected
+that formulation the same day — it silently passes the case it is meant
+to catch.** What found the `∂` was a SECOND INSTRUMENT, not arithmetic:
+they counted Greek with a codepoint-range probe over U+0370–03FF while
+the run counted "greek edits", and the two disagreed by 2. Had they
+reused the run's own counter, the sum would have reconciled at 493 on
+both sides — cleanly, and wrong, with the blind spot inherited intact.
+
+So: **reconcile totals from probes that do not share assumptions, and
+chase the gap. Reconciling against the same instrument proves only that
+it is consistent.** That is this file's oldest rule — *agreement between
+two copies is not verification* — arriving one level up, where the two
+copies are two counts rather than two readers. Two numbers that are
+nearly equal are still two different numbers, but only if something
+independent produced the second one.
 
 **The range is Hangul SYLLABLES, and that precision was load-bearing
 immediately.** `Zeberg2020Major` carries U+1152, a Hangul *jamo*, as a
