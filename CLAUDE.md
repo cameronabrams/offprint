@@ -164,6 +164,23 @@ running, not as a check. The check is one `ps` and it costs nothing:
 
     ps -u "$USER" -o pid,etime,args | grep -v grep | grep offprint
 
+**And that check has no shelf life, which is not obvious from the fact that
+it is prescribed.** On 2026-12-21 this session ran it, saw `library`'s
+`--reassess` in flight, and several tool calls later quoted the pid as a
+live reason not to touch the tree. The run had exited in between.
+`library` checked and said so. A `ps` result is a statement about the
+instant it was taken, so quoting one at message-writing time is a claim
+about the past dressed as a fact about the present — the check must be
+adjacent to the EDIT, not to the sentence describing it.
+
+**The conclusion was right while the evidence was stale, and that is the
+dangerous arrangement rather than a mitigating one.** Not editing the tree
+was correct, and the next run started minutes later, so nothing
+contradicted the stale pid and nothing would have. Same shape as the
+`no-text` message asserting a scan: following the advice works, so the
+wrong reason survives to be relied on. Re-run the check; never cite the
+last one.
+
 What made the 2026-10-13 case harmless was not structure. `finding.py` sat
 uncommitted for somewhere up to 158 hours, and **zero** findings files were
 written in that window — nobody ran it. Contingent, not structural, and the
