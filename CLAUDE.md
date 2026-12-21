@@ -1777,7 +1777,7 @@ honest form is three tiers, not one sentence:
 | what you search for | front-matter-only share | why |
 |---|---|---|
 | subject terms, author surnames | **~0%** | 1 front-matter-only hit in 3,088, across 14 real terms; author surnames zero, because a name in `authors:` is nearly always in the title page and the references too |
-| a journal's full name | **74–86%** | `Proceedings of the National Academy` 202 of 235, `Journal of Molecular Biology` 56 of 76 — `source:` spells out what the paper itself abbreviates to PNAS and J. Mol. Biol. |
+| a journal's full name | **54–86%** | `Proceedings of the National Academy` 202 of 235, `Journal of Chemical Physics` 115 of 187, `Journal of Molecular Biology` 21 of 39 — `source:` spells the venue out while the paper prints the abbreviation, so the full name is almost only ever in front matter |
 | words the generated BANNERS use | **~100%** | `page markers` 2,935 of 2,935, `Symbol font` 561, `look-alike` 544, `rendered page` 96 |
 
 **So the library's prescribed `grep -rl text/` for subject search is
@@ -1785,6 +1785,24 @@ essentially safe and should not be distrusted wholesale** — `library`'s
 point, and the reason to state the tiers rather than the warning. The one
 front-matter-only hit in their set is `Patra2005Lateral`, whose `title:`
 line carries "pressure profiles" and whose body does not.
+
+**The `Journal of Molecular Biology` figure in that table was first
+published here as 56 of 76, and the probe that produced it was
+case-insensitive.** `library` caught it, as they had caught the same probe's
+`Tg` count a message earlier. Case folding can only ADD matches, so every
+number that probe produced is an upper bound — and both times the inflated
+figure was plausible, which is why neither was noticed from the inside. Of
+the figures published from it, exactly one moved: PNAS, J. Chem. Phys. and
+all the banner strings are unchanged, because they are distinctive enough
+that case does not matter.
+
+The rule, which is the same one `library` arrived at from the other
+direction after a probe of theirs read the wrong JSON field and returned a
+plausible zero: **a probe that produces a published count must run in the
+mode the real search uses.** `grep -rl` is case-sensitive unless someone
+types `-i`, so a case-insensitive probe answers a question nobody asked.
+A known-positive and a known-negative, checked by hand, would have caught
+both.
 
 **The third tier is self-inflicted and this session made it worse.** Every
 banner added here enlarges the set of words that answer a grep with a wall
