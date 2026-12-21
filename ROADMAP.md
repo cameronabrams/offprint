@@ -4763,7 +4763,13 @@ search both forms. Flagging 1,460 extracts would be the minted-key alarm.
 is chosen, not derived. Measured, the obvious derivation fails — `ḧ`, `ẍ`
 and `ĺ` all exist, so both sides compose in 17.3% of diaeresis cases and
 50.3% of acute ones. Preferring the vowel resolves 83–89% of those, and the
-residue is vowel-vowel pairs: `Birkha¨user`, `Kra¨usslich`, `Europe´en`.
+residue fails two ways: 265 occurrences in 119 extracts are vowel-vowel
+(`Birkha¨user`, `Kra¨usslich`, `Europe´en`), and 18 in 6 extracts are
+consonant-consonant. The canonical case is the latter — `Doman´ski` in
+`Knight2015Memgen`, since Polish has both `ń` and `ś`, so the ambiguity is
+linguistic rather than an accident of Unicode. Four of those 6 are not
+accents at all (`x=(m´n)` a prime, `protein´s` an apostrophe, `Mx¨x` a
+second derivative), so refusing them is right twice over.
 **At file level: 881 of 1,006 affected extracts fully resolvable, 125 (12%)
 not.** So the shape is repair the 881 and refuse the 125 whole, never
 half-repair a file — and the refused set is NAMED, not counted, which

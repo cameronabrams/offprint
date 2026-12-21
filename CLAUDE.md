@@ -1921,9 +1921,24 @@ both sides compose.
 
 A per-mark rule does not save it either: the diaeresis is 60/20 left, the
 euro is 65% RIGHT, and neither is a law. **Preferring the vowel resolves
-83–89% of the both-compose cases** — and the residue is not noise, it is
-vowel-vowel pairs, which is to say ordinary European names:
-`Birkha¨user`, `Kra¨usslich`, `Yagu¨e`, `Europe´en`, `Alema´an`.
+83–89% of the both-compose cases**, and what is left fails two ways.
+
+**265 occurrences in 119 extracts are vowel-vowel** — ordinary European
+names, where both candidate letters are real in the language that produced
+them: `Birkha¨user`, `Kra¨usslich`, `Yagu¨e`, `Europe´en`, `Alema´an`.
+
+**18 occurrences in 6 extracts are consonant-consonant, and that bucket is
+the sharper example.** `library` proposed `Knight2015Memgen`'s `Doman´ski`
+as the canonical case over `Kra¨usslich` and they are right: Polish has
+both `ń` and `ś`, so the two candidates are not merely both composable in
+Unicode but both real letters of the language the name comes from. The
+ambiguity is linguistic, not an accident of the character set, which is
+what makes it unresolvable rather than merely unresolved. `Karas´kiewicz`
+is the same. **The other four in that bucket are not accents at all** —
+`x=(m´n)` is a prime, `protein´s` an apostrophe, `Mx¨x` a second
+derivative — so the consonant-consonant refusal is right twice over, and a
+rule that reached for those letters would corrupt notation rather than
+repair a name.
 
 **At file level that bounds cleanly, which is the usable result.** Of 1,006
 extracts holding a repairable mark, **881 are fully resolvable** by compose-
@@ -1955,7 +1970,9 @@ Roughly double the base rate on a small denominator, with a mechanism that
 explains it rather than chance: the residue is European surnames, and the
 HIV and membrane literature is dense with them. `Kra¨usslich` alone is
 stuck in 17 extracts and reaches `WILK1996Glycoprotein`,
-`Caillat2021Structure` and `Gangupomu2010All`. Of the refused set, 11 carry
+`Caillat2021Structure` and `Gangupomu2010All`; `Knight2015Memgen`, stuck on
+`Doman´ski`, is the only source in the library stating the
+symmetric-leaflet method. Of the refused set, 11 carry
 findings records and 6 are claim-ledger sources. **So "12% refused" is not
 12% of the reader's problem** — it is the slice they are most likely to
 hit. The list as of 2026-12-21 is
