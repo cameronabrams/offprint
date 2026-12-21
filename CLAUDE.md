@@ -2211,6 +2211,24 @@ a different operation from the library-wide NFKC refused above, and narrow
 enough that the run's minted-character list can be checked by eye: 132 σ,
 105 ε, 47 ν, 39 α, and so on down to 2 δ.
 
+**And the minted list caught something this session then filtered out of
+its own view.** Not every mint was Greek: `U+1D715` folds to `U+2202`
+PARTIAL DIFFERENTIAL, two of them in `Wei2026Multiscale`, which is why
+the Greek total is 491 and the edit total 493. The report printed
+`2 '∂' U+2202 PARTIAL DIFFERENTIAL` at the top of the list — and this
+session read the live dry run through `grep GREEK`, which dropped exactly
+the one line that was not. `library` found it by reconciling 491 + 2 =
+493 and verifying the fold before `--write`.
+
+**The instrument was right and the reading of it was not**, which is the
+same shape as the residue audit two sections up and as grepping
+`locator:` out of `findings/` and losing the RETRACTED records that
+explain them. **A filter chosen for the category you expect removes the
+evidence that the category is wrong.** The guard against it is the one
+`library` used: make the numbers reconcile, and chase the gap rather than
+rounding past it. Two numbers that are nearly equal are still two
+different numbers.
+
 **The range is Hangul SYLLABLES, and that precision was load-bearing
 immediately.** `Zeberg2020Major` carries U+1152, a Hangul *jamo*, as a
 correspondence marker in Nature's author block. It is outside
