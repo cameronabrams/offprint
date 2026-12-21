@@ -6306,6 +6306,110 @@ def main():
               f"{script.name} declares exactly what it imports "
               f"(declared {sorted(declared)}, needs {sorted(wants)})")
 
+    print("\nrecompose.py: two repairs, one sweep, neither guessing")
+    import recompose as rc
+
+    lig_in = "the re\ufb01ned and \ufb02exible co\ufb00ee di\ufb03culty"
+    lig_out, lig_ch = rc.expand_ligatures(lig_in)
+    check(lig_out == "the refined and flexible coffee difficulty",
+          f"U+FB00-FB04 expand by table ({lig_out!r})")
+    check(len(lig_ch) == 4, f"and every edit is recorded ({len(lig_ch)})")
+    check(all(lig_in[o] == b for o, b, _ in lig_ch),
+          "each recorded offset points at the character it replaced")
+
+    vinc = "1=cosh L \ufb03\ufb03\ufb03\ufb03\ufb03 2pif and a re\ufb01ned word"
+    vout, _ = rc.expand_ligatures(vinc)
+    check("\ufb03\ufb03\ufb03\ufb03\ufb03" in vout,
+          "a run of four or more U+FB03 is LEFT ALONE: it is a square-root "
+          "vinculum that symbol_font_suspect reports on purpose")
+    check("refined" in vout,
+          "while an ordinary ligature in the same body is still expanded")
+
+    keep = "DGapp \u00bc 2RTlnKapp and %\u00f0mixing\u00de"
+    check(rc.expand_ligatures(keep)[0] == keep,
+          "the look-alike characters are strictly untouched -- NFKC would "
+          "turn U+00BC into 1/4 and kill that detection route")
+
+    def compose_once(text):
+        d, r = rc.plan_accents(text)
+        return (rc.apply_accents(text, d)[0], r)
+
+    for src, want, why in [
+            ("Mu\u00a8ller-Plathe", "M\u00fcller-Plathe", "mark after its letter"),
+            ("Nose\u00b4-Hoover", "Nos\u00e9-Hoover", "mark at the end of a word"),
+            ("a 12-A\u02da cutoff", "a 12-\u00c5 cutoff", "the ring, 90% left-attached"),
+            ("Bo\u00a8hning", "B\u00f6hning", "both compose, prefer the vowel over h"),
+            ("Szil\u00b4ard", "Szil\u00e1rd", "both compose, prefer the vowel over l")]:
+        got, refs = compose_once(src)
+        check(got == want and not refs, f"{src!r} -> {got!r} ({why})")
+
+    degc, degr = compose_once("incubated at 37\u02daC overnight")
+    check(degc == "incubated at 37\u02daC overnight" and not degr,
+          f"a degree sign composes on neither side and is left alone, with no "
+          f"refusal -- it is not an accent ({degc!r})")
+
+    for src, why in [("Doman\u00b4ski", "Polish has both n-acute and s-acute"),
+                     ("Kra\u00a8usslich", "vowel on both sides"),
+                     ("protein\u00b4s placeholder", "an APOSTROPHE: repair would "
+                      "write protein+s-acute")]:
+        _, refs = compose_once(src)
+        check(len(refs) == 1, f"{src!r} is refused -- {why}")
+
+    # The file-level rule: one undecidable mark refuses the whole accent
+    # operation, because some names fixed and some not, with nothing saying
+    # which, is worse for a reader than either extreme.
+    mixed = ("---\ntitle: \"t\"\n---\n\nMu\u00a8ller and Kra\u00a8usslich "
+             "both wrote about re\ufb01ned models.\n")
+    rm = rc.repair(mixed)
+    check(rm["refusals"] and not rm["acc"],
+          "one undecidable mark refuses EVERY accent in the file, not just itself")
+    check("Mu\u00a8ller" in rm["new_body"],
+          "so the decidable name keeps its broken spelling too")
+    check("refined" in rm["new_body"] and rm["lig"],
+          "but ligatures are a separate operation and still run: 'never "
+          "half-repair' is about leaving some NAMES fixed and some not")
+
+    ocr_src = ("---\ntitle: \"t\"\nocr: true\n---\n\nSCI\u00a8NCE and a "
+               "re\ufb01ned word\n")
+    ro = rc.repair(ocr_src)
+    check(not ro["acc"] and "SCI\u00a8NCE" in ro["new_body"],
+          "accents are NOT composed in an OCR extract: a stray mark there is "
+          "a misread glyph, not a font emitting its accents loose")
+    check(ro["lig"] and "refined" in ro["new_body"],
+          "ligatures still expand there -- an OCR engine emitting U+FB01 "
+          "meant fi")
+
+    # Idempotence, because the second run is the dangerous one.
+    once = rc.repair("---\nt: 1\n---\n\nMu\u00a8ller wrote a re\ufb01ned paper.\n")
+    twice = rc.repair("---\nt: 1\n---\n\n" + once["new_body"])
+    check("M\u00fcller" in once["new_body"] and "refined" in once["new_body"],
+          "a first pass repairs both kinds")
+    check(not twice["lig"] and not twice["acc"],
+          "and a second pass over its own output changes NOTHING, which is "
+          "what lets 'already clean' be a counted category rather than alarming")
+
+    # The guard must be able to FIRE, or it is a check that cannot fail --
+    # which is this repo's oldest trap. Neutering the vinculum skip is exactly
+    # the "simplification" it exists to catch.
+    _vinc_was = rc.VINCULUM
+    rc.VINCULUM = re.compile("(?!x)x")        # matches nothing
+    try:
+        trap = rc.repair("---\nt: 1\n---\n\nL \ufb03\ufb03\ufb03\ufb03\ufb03 2pif\n")
+    finally:
+        rc.VINCULUM = _vinc_was
+    check(trap["flag_moved"] and "symbol_font" in trap["flag_moved"],
+          f"the before/after flag check FIRES when a repair would erase the "
+          f"warning about itself ({trap['flag_moved'][:48]})")
+    check(trap["new_body"] == trap["body"] and not trap["lig"],
+          "and the body is left exactly as it was when it fires")
+
+    stamped = rc.stamp_generated("---\ntitle: \"x\"\npages: 4\n---\n", ["3 ligature(s)"])
+    check("repaired: 3 ligature(s)" in stamped and stamped.count("---") == 2,
+          f"the front matter RECORDS that the body was repaired after "
+          f"extraction, since the extract's whole standing is that it is "
+          f"verbatim ({stamped!r})")
+    check("pages: 4" in stamped, "and the rest of the front matter survives")
+
     print("\nthe version is written down once, and the mirror records it")
     check(re.fullmatch(r"\d+\.\d+\.\d+", mm.__version__) is not None,
           f"__version__ is a three-part version ({mm.__version__})")

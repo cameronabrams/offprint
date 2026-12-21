@@ -202,7 +202,7 @@ left to connect the two.
 `get_pdf.py`, `refs.py`,
 `finding.py`, `pdbrefs.py`, `pdbxref.py`, `doixref.py`, `citemap.py`,
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
-`zotero_push.py`, `zotero_delete.py` and
+`zotero_push.py`, `zotero_delete.py`, `recompose.py` and
 `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
 **`reheader.py` existed for one afternoon and is deliberately gone.** It swept
 the 2,857 extracts whose generated preamble had frozen under a retired
@@ -2009,10 +2009,67 @@ tilde should stay excluded**: 67.3% of its occurrences compose on neither
 side, because they are maths (`C˜`, `f˜`), which is the ambiguity this file
 already refused it for.
 
-Until any of that is decided, this is a **search discipline, not a repair**:
-a grep of `text/` for a word containing `fi`, `fl`, `ff`, `ffi` or `ffl`
-must search both forms. Flagging 1,460 extracts would be the minted-key
-alarm.
+### What shipped: `recompose.py`, 0.64.0
+
+Cameron approved it on 2026-12-21. It is the third sweep of this kind after
+`reheader.py` and `symbolsweep.py`, and **the first that rewrites the BODY** —
+those two rewrote the preamble and proved the body byte-identical, which was
+the whole source of their safety. So this one carries the consequences
+instead of avoiding them, and states them:
+
+- `citemap.extract_sha` hashes the body, so every `source: extract` citations
+  file over a changed extract is genuinely stale.
+- `finding.py --replay` will report the stored quotes that no longer match.
+  Measured beforehand: **17 findings files**, 16 of them ligature, 1 accent
+  (`Scharf2015Broadly`). That is the check working, not a regression.
+
+Measured dry run over the live library, after `library`'s reassess:
+**1,730 changed, 1,206 already clean, 123 refused, 0 flag-moved, 171,594
+edits.** The refused count was 125 when first measured and is 123 now,
+because two extracts lost their undecidable mark when the reassess re-read
+their body — the corpus moved under the measurement, which is worth knowing
+before the next person compares the two lists.
+
+Five things in it are there because this file taught them.
+
+**It writes `repaired:` into the front matter.** A body that no longer
+matches what the extractor produced has to say so — the extract's entire
+standing is that it is verbatim. There is deliberately **no banner**: a
+successful repair is not a hazard, and every banner added here enlarges the
+set of words that answer a subject grep with a wall of generated text, which
+is the third tier of the table above and the one this session kept making
+worse.
+
+**The before/after flag check is a check that can FAIL**, which is the part
+worth testing rather than asserting. `symbol_font_suspect` and
+`detached_accents` are recomputed over the new body and the file is refused
+if either moved. On the live corpus it fires zero times — by design, since
+the vinculum runs and `¼ þ ð Þ` are untouched — so a test neuters the
+vinculum skip and proves the guard then fires. **A guard that has never
+fired and cannot be made to is indistinguishable from one that is not
+wired up.**
+
+**`chars:` is deliberately left stale.** It records what the extraction
+read, not a count of the bytes now on disk. Recomputing it would mix a
+second kind of change into the pass, and `repaired:` already tells a reader
+the body moved.
+
+**The refusals are named, not counted** — in the run's own output, not only
+in a drop file. `library` had to ask for that once already.
+
+**The two operations are independent, and that is a judgment call worth
+seeing.** A file whose accents are refused still gets its ligatures
+expanded. "Never half-repair a file" is about leaving some NAMES fixed and
+some not within one repair; withholding the searchability fix from 1,460
+files because 123 of them hold an undecidable surname would be a different
+and worse trade.
+
+**Until the sweep is actually run, and permanently for the 123 refused, this
+stays a search discipline**: a grep of `text/` for a word containing `fi`,
+`fl`, `ff`, `ffi` or `ffl` must search both forms, and a search for a
+European surname must try the broken spelling. Flagging 1,460 extracts would
+have been the minted-key alarm; repairing them is what the flag would have
+been asking for.
 
 ## A guard that fires on emptiness cannot see a sliver
 

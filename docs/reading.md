@@ -237,6 +237,30 @@ accents across a much larger part of the library — `Mu¨ller`, `Nose´`, `A˚`
 for Ångström. Those are not reported anywhere yet. Treat an unusual-looking
 name in any extract as worth checking against the page.
 
+### `repaired:`
+
+An extract body is normally verbatim: whatever the extractor read off the
+PDF, unchanged. **A `repaired:` line in the front matter means that is no
+longer strictly true** — `recompose.py` has rewritten characters in the body
+after extraction, and the line says which kinds and how many.
+
+Two repairs exist, both deterministic and neither a guess:
+
+- **ligature** — `reﬁned` written back as `refined`, so the word answers a
+  plain search. The single characters U+FB00–FB04 only; a run of four or
+  more `ﬃ` is a square-root vinculum and is left alone.
+- **accent** — `Mu¨ller` written back as `Müller`, where the publisher
+  emitted a spacing diacritic beside the letter it belongs to.
+
+Nothing is substituted on a guess. Where the mark could belong to either
+neighbouring letter and no rule decides — `Kra¨usslich`, `Doman´ski` — the
+**whole file** is refused and keeps its broken spellings, so a file is never
+part-repaired. An extract with `ocr: true` gets ligature repair but never
+accent repair: a stray diacritic in a scan is a misread glyph.
+
+`chars:` still records what the extraction read, so on a repaired extract it
+will differ slightly from the body's length. That is deliberate.
+
 ### Searching extracts: ligatures, and why a grep can be half complete
 
 **Half the extracts write `fi` and `fl` as single ligature characters**, so

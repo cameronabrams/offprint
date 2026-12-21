@@ -1,0 +1,373 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = []
+# ///
+"""
+recompose.py -- make the mirror's extracts findable by a plain grep.
+
+    uv run --script recompose.py --out ~/Sync/library            # DRY RUN
+    uv run --script recompose.py --out ~/Sync/library --write
+
+Two operations, run in one pass and never sharing a call, because they are
+different repairs that happen to need the same sweep.
+
+**Ligatures.** Half the library writes `fi` and `fl` as single characters, so
+`text/X.md` holding `re<U+FB01>ned` answers `grep refined` with a confident
+zero. 1,460 of 2,936 extracts carry U+FB01, 1,373 carry U+FB02. This expands
+U+FB00-FB04 by an EXPLICIT TABLE.
+
+**Accents.** Some publishers emit a spacing diacritic beside the letter it
+belongs to -- `Mu<U+00A8>ller`, `Nose<U+00B4>`, `A<U+02DA>` for Angstrom -- so
+the same grep fails on author names, and `citemap.py` resolves deposited
+references by SURNAME. This maps the spacing mark to its combining form and
+applies NFC.
+
+## Why NOT NFKC, which is the obvious single call for both
+
+Measured 2026-12-21, NFKC does three harmful things and only one useful one:
+
+  * It does not recompose an accent, it makes it WORSE. `Mu<U+00A8>ller`
+    becomes `Mu` + SPACE + combining diaeresis -- a space inserted into the
+    middle of the name.
+  * It erases `symbol_font_suspect`'s evidence: U+00BC becomes `1/4`, killing
+    the look-alike route on 544 extracts, and a U+FB03 run becomes `ffi...`,
+    killing the ligature-run route outright. That flag is a pure function of
+    the body, so a later sweep would recompute it CLEAN -- a repair erasing
+    the warning about itself.
+  * That U+FB03 run is a square-root vinculum, flagged on purpose. Expanding
+    it turns a visibly broken formula into plausible nonsense.
+
+So: an explicit table, U+00BC U+00FE U+00F0 U+00DE left strictly alone, runs
+of four or more U+FB03 skipped, and the flag recomputed before and after with
+the file REFUSED if it moved. That last check is what would catch someone
+later "simplifying" this into a normalization call.
+
+## Which letter a mark belongs to is CHOSEN, not derived
+
+`Mu<U+00A8>ller` puts the mark after its letter; `Br<U+20AC>ugger` puts it
+before. "Attach to whichever side composes" sounds decisive and fails,
+because Unicode is richer than one expects: U+1E27, U+1E8D and U+013A all
+exist, so both sides compose in `Bo<U+00A8>hning` and in `Szil<U+00B4>ard`.
+Measured over the live library, both sides compose in 17.3% of diaeresis
+occurrences and 50.3% of acute ones.
+
+Preferring the vowel resolves 83-89% of those. What is left is vowel-vowel
+pairs -- `Birkha<U+00A8>user`, `Kra<U+00A8>usslich`, `Yagu<U+00A8>e`,
+`Europe<U+00B4>en` -- and consonant-consonant ones. **Those files are refused
+WHOLE and NAMED**, never half-repaired: a file with some names fixed and some
+not, and nothing saying which, is worse for a reader than either extreme.
+
+The consonant-flanked refusal is load-bearing beyond the Polish problem it
+looks like. `Doman<U+00B4>ski` is ambiguous for a linguistic reason -- Polish
+has both U+0144 and U+015B -- but four of the six files in that bucket hold no
+accent at all: `x=(m<U+00B4>n)` is a prime, `protein<U+00B4>s` an apostrophe,
+`Mx<U+00A8>x` a second derivative. Repairing there is not useless, it is
+DESTRUCTIVE: `protein<U+00B4>s` becomes `protein` + U+015B. So that refusal
+must survive any future disambiguator, which would arrive pointed straight at
+an apostrophe.
+
+## What this touches, and what it does not
+
+It rewrites the extract BODY, which is the opposite of `symbolsweep.py` and
+`reheader.py` -- they rewrote the preamble and proved the body byte-identical.
+So the consequences are real and are reported rather than minimized:
+
+  * `citemap.extract_sha` hashes the body, so every `source: extract`
+    citations file over a changed extract becomes genuinely stale.
+  * `findings/` verifies stored quotes against the body by substring, so a
+    stored quote spanning a repaired character stops matching. Measured
+    beforehand: 17 findings files hold such a quote, 16 of them ligature.
+    `finding.py --replay` names them; the repair is a RETRACTED record and a
+    fresh one, by whoever owns the library.
+
+It adds one front-matter line, `repaired:`, naming what was done. A body that
+no longer matches what the extractor produced must SAY so -- the extract's
+whole standing is that it is verbatim. No banner: a successful repair is not
+a hazard, and every banner added here enlarges the set of words that answer a
+subject grep with a wall of generated text.
+
+`chars:` is deliberately left alone. It records what the extraction read, not
+a count of the bytes now on disk, and silently recomputing it would mix a
+second kind of change into this pass.
+
+## Accents skip an OCR extract; ligatures do not
+
+A stray diacritic in an OCR'd scan is a misread glyph, not a font emitting
+its accents loose -- the OCR extracts holding one read `SCI<U+20AC>NCE`. So
+composing there would invent a letter. Ligature expansion is safe either way:
+an OCR engine that emitted U+FB01 meant `fi`.
+
+## Running it twice
+
+The second run is the dangerous one -- that is the lesson `reheader.py`
+learned by reporting all 2,697 of its own files as stale on its second pass.
+Here both operations are idempotent by construction (there is no U+FB01 left
+to expand, no spacing mark left to compose), so a second run reports
+`already clean` as a SEPARATE counted category and says in so many words that
+finding the whole corpus there is what a second pass looks like.
+"""
+
+import argparse
+import re
+import sys
+import unicodedata as ud
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mirror as mm                                          # noqa: E402
+
+# Expanded by an explicit table. NOT a normalization form -- see the module
+# docstring; NFKC would take U+00BC and the U+FB03 runs with it.
+LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl",
+             "ﬃ": "ffi", "ﬄ": "ffl"}
+# Four or more in a row is a square-root vinculum that `symbol_font_suspect`
+# reports on purpose. Expanding it would turn a visibly broken formula into
+# plausible nonsense.
+VINCULUM = re.compile("ﬃ{4,}")
+
+# Diaeresis, acute and ring only. The tilde is out: 67.3% of its occurrences
+# compose on NEITHER side, because they are maths (`C~`, `f~`). Grave and
+# macron are out: a bare backtick beside a letter fires on 1,529 extracts and
+# is a quote mark or a math artifact, and an overbar is correct notation.
+SPACING = {"¨": "̈", "´": "́", "˚": "̊"}
+VOWELS = set("aeiouyAEIOUY")
+
+
+def composes(letter: str, combining: str) -> bool:
+    """Does letter + combining mark collapse to one precomposed character?"""
+    return len(ud.normalize("NFC", letter + combining)) == 1
+
+
+def expand_ligatures(body: str) -> tuple[str, list]:
+    """Expand U+FB00-FB04, leaving vinculum runs alone.
+
+    Returns the new body and a list of (offset_in_body, before, after).
+    """
+    keep = set()
+    for m in VINCULUM.finditer(body):
+        keep.update(range(m.start(), m.end()))
+    out, changes = [], []
+    for i, ch in enumerate(body):
+        if ch in LIGATURES and i not in keep:
+            changes.append((i, ch, LIGATURES[ch]))
+            out.append(LIGATURES[ch])
+        else:
+            out.append(ch)
+    return "".join(out), changes
+
+
+def plan_accents(body: str) -> tuple[list, list]:
+    """Decide every spacing-diacritic occurrence in a body.
+
+    Returns (decisions, refusals). A decision is
+    (start, end, replacement, before). A refusal is (offset, token, why) and
+    one of them disqualifies the whole file for the accent operation.
+    """
+    decisions, refusals, claimed = [], [], set()
+    for m in re.finditer("[" + "".join(SPACING) + "]", body):
+        i = m.start()
+        mark = SPACING[m.group(0)]
+        left = body[i - 1] if i else ""
+        right = body[i + 1] if i + 1 < len(body) else ""
+        lok = left.isalpha() and composes(left, mark)
+        rok = right.isalpha() and composes(right, mark)
+        if not (lok or rok):
+            # Not an accent. `37<U+02DA>C` is a degree sign, and the
+            # composition test refuses it without anyone special-casing it.
+            continue
+        if lok and rok:
+            lv, rv = left in VOWELS, right in VOWELS
+            if lv == rv:
+                tok = re.search(r"\S*" + re.escape(m.group(0)) + r"\S*",
+                                body[max(0, i - 18):i + 18])
+                refusals.append((i, tok.group(0) if tok else left + m.group(0) + right,
+                                 "both sides compose and both are "
+                                 + ("vowels" if lv else "consonants")))
+                continue
+            take_left = lv
+        else:
+            take_left = lok
+        if take_left:
+            start, end, src = i - 1, i + 1, left
+            new = ud.normalize("NFC", left + mark)
+        else:
+            start, end, src = i, i + 2, right
+            new = ud.normalize("NFC", right + mark)
+        span = set(range(start, end))
+        if span & claimed:
+            refusals.append((i, body[max(0, i - 8):i + 8],
+                             "two marks claim the same letter"))
+            continue
+        claimed |= span
+        decisions.append((start, end, new, src + m.group(0) if take_left
+                          else m.group(0) + src))
+    return decisions, refusals
+
+
+def apply_accents(body: str, decisions: list) -> tuple[str, list]:
+    """Apply decisions right-to-left so earlier offsets stay valid."""
+    out, changes = body, []
+    for start, end, new, before in sorted(decisions, reverse=True):
+        out = out[:start] + new + out[end:]
+        changes.append((start, before, new))
+    return out, list(reversed(changes))
+
+
+def repair(raw: str) -> dict:
+    """Decide one extract. Writes nothing; returns everything a caller needs."""
+    generated, body = mm.split_generated(raw)
+    is_ocr = "ocr: true" in generated[:600]
+    res = {"ocr": is_ocr, "refusals": [], "lig": [], "acc": [],
+           "flag_moved": "", "body": body, "generated": generated}
+
+    new_body, lig = expand_ligatures(body)
+
+    acc = []
+    if not is_ocr:
+        decisions, refusals = plan_accents(new_body)
+        res["refusals"] = refusals
+        if not refusals:
+            new_body, acc = apply_accents(new_body, decisions)
+    res["lig"], res["acc"] = lig, acc
+    res["new_body"] = new_body
+
+    if new_body != body:
+        # The self-check the symbol re-read lacked until 0.61.0. Both flags are
+        # pure functions of the body, so a repair that erased its own warning
+        # would be certified clean by the next sweep that looked.
+        for name, fn in (("symbol_font", mm.symbol_font_suspect),
+                         ("accents", mm.detached_accents)):
+            was, now = fn(body), fn(new_body)
+            if was != now:
+                res["flag_moved"] = f"{name}: {was!r} -> {now!r}"
+                res["new_body"] = body
+                res["lig"], res["acc"] = [], []
+    return res
+
+
+def stamp_generated(generated: str, did: list) -> str:
+    """Record in the front matter that the body was repaired after extraction.
+
+    A body that no longer matches what the extractor produced has to say so:
+    the extract's entire standing is that it is verbatim, and nothing else in
+    the file would tell a reader otherwise.
+    """
+    line = f"repaired: {', '.join(did)} (offprint {mm.__version__})"
+    lines = generated.splitlines(keepends=True)
+    out, done = [], False
+    for n, ln in enumerate(lines):
+        if not done and n and ln.strip() == "---":
+            out.append(line + "\n")
+            done = True
+        out.append(ln)
+    return "".join(out) if done else generated
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", type=Path, default=mm.DEFAULT_OUT)
+    ap.add_argument("--write", action="store_true",
+                    help="actually rewrite; without it this is a dry run")
+    ap.add_argument("--only", nargs="*", metavar="KEY",
+                    help="limit to these citekeys")
+    ap.add_argument("--version", action="version", version=mm.__version__)
+    args = ap.parse_args()
+
+    text_dir = args.out / "text"
+    if not text_dir.is_dir():
+        print(f"no text/ under {args.out}", file=sys.stderr)
+        return 2
+
+    print(f"recompose.py (offprint {mm.__version__}) over {text_dir}")
+    print("DRY RUN -- nothing is written. Pass --write to act.\n"
+          if not args.write else "WRITING.\n")
+
+    files = sorted(text_dir.glob("*.md"))
+    if args.only:
+        want = set(args.only)
+        files = [p for p in files if p.stem in want]
+        missing = want - {p.stem for p in files}
+        for k in sorted(missing):
+            print(f"  ! {k}: no such extract")
+
+    changed, clean, refused, moved, ocr_skipped = [], 0, [], [], 0
+    manifest = []
+    for p in files:
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        r = repair(raw)
+        if r["flag_moved"]:
+            moved.append((p.stem, r["flag_moved"]))
+            continue
+        if r["refusals"]:
+            refused.append((p.stem, r["refusals"]))
+            # Ligatures are a SEPARATE operation and are not held hostage by
+            # an undecidable accent: "never half-repair" is about leaving some
+            # NAMES fixed and some not, within one repair.
+        if r["ocr"] and any(c in r["body"] for c in SPACING):
+            ocr_skipped += 1
+        if not r["lig"] and not r["acc"]:
+            clean += 1
+            continue
+        did = ([f"{len(r['lig'])} ligature(s)"] if r["lig"] else []) + \
+              ([f"{len(r['acc'])} accent(s)"] if r["acc"] else [])
+        changed.append((p.stem, did))
+        base = len(r["generated"])
+        for off, before, after in r["lig"]:
+            manifest.append((p.stem, "ligature", base + off, before, after))
+        for off, before, after in r["acc"]:
+            manifest.append((p.stem, "accent", base + off, before, after))
+        if args.write:
+            p.write_text(stamp_generated(r["generated"], did) + r["new_body"],
+                         encoding="utf-8")
+
+    for k, did in changed:
+        print(f"  {k}: {', '.join(did)}")
+
+    print(f"\n  changed            : {len(changed)}")
+    print(f"  already clean      : {clean}  -- on a second pass this is "
+          "nearly all of them, and that is what a second pass looks like")
+    print(f"  refused (accents)  : {len(refused)}")
+    print(f"  flag moved, SKIPPED: {len(moved)}")
+    if ocr_skipped:
+        print(f"  ocr: true, accents not assessed: {ocr_skipped}  -- a stray "
+              "mark in a scan is a misread glyph, not a loose accent")
+
+    if refused:
+        # NAMED, never counted. A refusal is a standing condition: these stay
+        # unsearchable afterwards, and "125 files" sends the reader to a
+        # 2,936-item dry run to find out which.
+        print("\n  REFUSED for accents -- these keep their broken spellings:")
+        for k, why in refused:
+            toks = ", ".join(sorted({t for _, t, _ in why})[:3])
+            print(f"    {k}: {len(why)} undecidable ({toks})")
+    for k, why in moved:
+        print(f"  ! {k}: a flag moved, so nothing was written -- {why}")
+
+    if manifest:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        md = args.out / ".mirror" / f"recompose-manifest-{stamp}.tsv"
+        if args.write:
+            md.parent.mkdir(parents=True, exist_ok=True)
+            md.write_text(
+                "citekey\toperation\toffset\tbefore\tafter\n"
+                + "\n".join(f"{k}\t{op}\t{off}\t{b}\t{a}"
+                            for k, op, off, b, a in manifest) + "\n",
+                encoding="utf-8")
+            print(f"\n  manifest: {md}  ({len(manifest)} edits)")
+        else:
+            print(f"\n  {len(manifest)} edits would be recorded in a manifest "
+                  "under .mirror/")
+
+    if changed and not args.write:
+        print("\n  Verify afterwards by DIFFING BODIES against a snapshot, "
+              "never by grepping for the flag: the column re-cut was right\n"
+              "  about four papers whose extracts said nothing about it, and "
+              "only a whole-tree diff found that out.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

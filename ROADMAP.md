@@ -4785,6 +4785,23 @@ extracts, reaching `WILK1996Glycoprotein` and `Caillat2021Structure`. The ring i
 "neither" cases are `37˚C` degree signs, refused without special-casing);
 the tilde stays excluded (67.3% compose on neither side, being maths).
 
+### Built: `recompose.py`, 0.64.0 — the ligature and accent repair
+
+Cameron approved it 2026-12-21. Two operations in one sweep, never sharing a
+call: U+FB00–FB04 expanded by explicit table, and spacing diaeresis/acute/ring
+mapped to combining form and composed with NFC. Not NFKC, for the three
+measured reasons in CLAUDE.md.
+
+Dry run over the live library after `library`'s reassess: **1,730 changed,
+1,206 already clean, 123 refused, 0 flag-moved, 171,594 edits.** It writes a
+manifest of every file and offset, adds a `repaired:` front-matter line, and
+names its refusals in its own output.
+
+Still to happen, and not this session's to do: the run itself, against a
+snapshot, verified by body diff rather than by grepping a flag. Expect
+`finding.py --replay` to report 17 records and every `source: extract`
+citations file over a changed extract to go stale.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers
