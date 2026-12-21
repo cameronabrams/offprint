@@ -1902,6 +1902,44 @@ refuses if it moved.** That last one is the self-check `recut_columns` has
 and the symbol re-read lacked until 0.61.0, and it is what would catch an
 accidental NFKC.
 
+### Which letter the mark belongs to is not derivable, and Unicode is why
+
+`library` named the hole in that list: `Mu¨ller` puts the mark after its
+letter and `Br€ugger` before it, so attachment is **chosen, not derived**.
+Measured here, it is worse than their framing — the obvious derivation
+fails, and it fails because Unicode is richer than one expects. "Attach it
+to whichever side composes" sounds decisive until you notice that `ḧ`, `ẍ`
+and `ĺ` all exist, so in `Bo¨hning` both sides compose and in `Szil´ard`
+both sides compose.
+
+| mark | left only | right only | **both** | neither |
+|---|---|---|---|---|
+| diaeresis `¨` (n=4,022) | 60.5% | 19.8% | **17.3%** | 2.4% |
+| acute `´` (n=2,993) | 31.8% | 16.4% | **50.3%** | 1.5% |
+| ring `˚` (n=5,686) | 90.5% | 6.1% | **0.0%** | 3.5% |
+| euro `€` (n=376) | 1.6% | 65.4% | **19.9%** | 13.0% |
+
+A per-mark rule does not save it either: the diaeresis is 60/20 left, the
+euro is 65% RIGHT, and neither is a law. **Preferring the vowel resolves
+83–89% of the both-compose cases** — and the residue is not noise, it is
+vowel-vowel pairs, which is to say ordinary European names:
+`Birkha¨user`, `Kra¨usslich`, `Yagu¨e`, `Europe´en`, `Alema´an`.
+
+**At file level that bounds cleanly, which is the usable result.** Of 1,006
+extracts holding a repairable mark, **881 are fully resolvable** by compose-
+then-prefer-the-vowel and **125 (12%) hold at least one occurrence the rule
+cannot call.** So the shape is: repair the 881, refuse the 125 whole and
+leave them byte-identical — never half-repair a file, because a file with
+some names fixed and some not, and nothing saying which, is worse for a
+reader than either extreme.
+
+Two asides the same measurement settled. **The ring is the clean member**:
+0% ambiguous, and its 3.5% "neither" are `37˚C` degree signs, correctly
+refused by the composition test without anyone special-casing them. **The
+tilde should stay excluded**: 67.3% of its occurrences compose on neither
+side, because they are maths (`C˜`, `f˜`), which is the ambiguity this file
+already refused it for.
+
 Until any of that is decided, this is a **search discipline, not a repair**:
 a grep of `text/` for a word containing `fi`, `fl`, `ff`, `ffi` or `ffl`
 must search both forms. Flagging 1,460 extracts would be the minted-key

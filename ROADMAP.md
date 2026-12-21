@@ -4759,6 +4759,17 @@ Anything built here expands U+FB00–FB04 by an explicit table, leaves
 and after, refusing if it moved. Until then it is a search discipline:
 search both forms. Flagging 1,460 extracts would be the minted-key alarm.
 
+`library` then named the hole in that list: which letter a mark attaches to
+is chosen, not derived. Measured, the obvious derivation fails — `ḧ`, `ẍ`
+and `ĺ` all exist, so both sides compose in 17.3% of diaeresis cases and
+50.3% of acute ones. Preferring the vowel resolves 83–89% of those, and the
+residue is vowel-vowel pairs: `Birkha¨user`, `Kra¨usslich`, `Europe´en`.
+**At file level: 881 of 1,006 affected extracts fully resolvable, 125 (12%)
+not.** So the shape is repair the 881 and refuse the 125 whole, never
+half-repair a file. The ring is the clean member (0% ambiguous; its
+"neither" cases are `37˚C` degree signs, refused without special-casing);
+the tilde stays excluded (67.3% compose on neither side, being maths).
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers
