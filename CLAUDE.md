@@ -1701,9 +1701,45 @@ session's to settle.**
   different decision altogether. `u` + `¨` → `ü` is Unicode NFC
   composition: deterministic, reversible, no font-specific table, no second
   reader. So the question is not whether to flag ~900 extracts but whether
-  to rewrite them — a quarter to a third of the mirror, touching every
-  stored quote in `findings/`. **That is Cameron's call, and it is the
-  largest body change anyone has proposed here.**
+  to rewrite them — a quarter to a third of the mirror. **That is Cameron's
+  call, and it is the largest body change anyone has proposed here.**
+
+**The cost this session quoted for that rewrite was wrong, and wrong in the
+direction that kills the idea.** It read "touching every stored quote in
+`findings/`". Measured by `library` on 2026-12-21 and reproduced here:
+**1 of 285 stored quotes** holds a composable spacing accent
+(`Scharf2015Broadly`, `adding 1,810 A˚ 2 total buried surface`), and **0**
+ledger `why` notes do. 51 of 152 papers have findings sitting on an affected
+*extract* and 38 of 311 `source: extract` citations files hold a mark — but
+those are EXPOSURE, not damage: a record is unharmed as long as its own
+stored quote does not span the mark, and almost none do, because the marks
+cluster in author names and reference lists while the quotes are body prose.
+The irreplaceable half of the mirror needs **one** hand repair.
+
+The literally-true form of the sentence — every quote that sits on a mark
+moves — was defensible and still misled, because an unquantified "every"
+reads as "many". This file's rule is *a count says what it is a count OF*;
+the companion is that **a quantity used to argue against an action has to be
+measured before it is used**, not after someone questions it.
+
+**And the argument FOR it is stronger than the one this session made.** The
+framing here was findability: a search for the correct spelling returns
+nothing. Measured, it returns a confident PARTIAL. `Nosé` matches 55
+extracts and misses 65, and those two sets **do not overlap at all**;
+`Schrödinger` matches 46 and misses 24, also disjoint; `Kalé` matches 11 and
+misses 26. So a search for the Nosé-Hoover thermostat in this library comes
+back 46% complete with nothing saying so. **An empty result provokes a
+second search and a 55-hit result does not** — `library`'s sentence, and it
+is the one to put in front of a reader. Same family as the `gp41`/`gp4l`
+case, an order of magnitude wider.
+
+**Whatever eventually runs must write a manifest of every file and offset it
+changed.** NFC is deterministic and so the repair is reversible in
+principle, but only if something recorded what moved — and verification has
+to be a body diff against a pre-run snapshot, never a grep for the flag.
+That is the lesson `symbolsweep.py` and the column re-cut both taught: the
+re-cut was right about four papers whose extracts say nothing about it, and
+only a whole-tree diff found that out.
 
 ## An inbox that keeps what it has finished is not a queue
 

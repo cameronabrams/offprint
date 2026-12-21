@@ -4686,8 +4686,22 @@ tool's to settle: the grave and the macron are noise and must be excluded
 are genuinely ambiguous (`Gˆ` is a math hat, `Coˆte` is broken); and
 **unlike every other member of this family it is REPAIRABLE** — `u` + `¨` →
 `ü` is NFC composition, deterministic and reversible. So the real question
-is whether to rewrite a quarter to a third of the mirror, which would move
-every stored quote in `findings/`. Cameron's call.
+is whether to rewrite a quarter to a third of the mirror. Cameron's call.
+
+**The cost quoted above for that rewrite was wrong.** It said the repair
+would move every stored quote in `findings/`; measured, it is **1 of 285**
+(`Scharf2015Broadly`) and zero ledger notes. 51 of 152 papers and 38 of 311
+`source: extract` citations files sit on an affected extract, but that is
+exposure rather than damage — the marks are in names and reference lists and
+the quotes are body prose. A quantity used to argue against an action has to
+be measured before it is used.
+
+The argument for it is also stronger than the one given: the correct
+spelling returns a confident PARTIAL, not nothing. `Nosé` matches 55
+extracts and misses 65, with no overlap between the sets. An empty result
+provokes a second search; a 55-hit result does not. Whatever runs must write
+a manifest of what it changed and be verified by a body diff against a
+snapshot, not by grepping its own flag.
 
 ## Deliberately not doing
 
