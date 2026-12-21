@@ -4802,6 +4802,40 @@ snapshot, verified by body diff rather than by grepping a flag. Expect
 `finding.py --replay` to report 17 records and every `source: extract`
 citations file over a changed extract to go stale.
 
+### Measured, NOT built: Greek arriving as Hangul
+
+`library` found it 2026-12-21 and did the hard part — it is not a font
+guess, it is an **astral-plane truncation**. Something dropped the 0x10000
+bit from Mathematical Alphanumeric Symbols, which lands them squarely in
+Hangul syllables. Verified here independently: `U+D70E + 0x10000 = U+1D70E
+MATHEMATICAL ITALIC SMALL SIGMA`, and **100% of group A decodes**, 493
+occurrences in 7 files. So the repair needs no refusal logic, which makes
+it unlike every other character repair in this repo.
+
+Two disjoint groups, zero shared files, which is what makes the split
+safe:
+
+- **Group A, 493 occurrences in 7 files, real content.** `Fan2021Molecular`
+  reads "of order 10 [mu] m in size", so **10 μm prints as 10 m** — six
+  orders of magnitude, silently, in grammatical text. The others are
+  `Lequieu2019Cpn`, `Liu2024Gmxpolymer`, `Masuduzzaman2021Effects`,
+  `Santossilva2019Asphaltene`, `Sridhar2019Yield`, `Wei2026Multiscale`.
+- **Group B, ~378 occurrences in 6 files, a RULED BORDER** in CJK-typeset
+  journals. It does not decode, carries no information, and must be left
+  alone.
+
+**The decode is not the whole repair, and stopping there would look
+fixed.** `𝜎` (U+1D70E) is exactly as invisible to `grep σ` as `휎` is — the
+mathematical alphanumerics are no more findable than the Hangul. So the
+target is plain Greek: decode `+0x10000`, then fold that one character to
+U+03C3. That is NFKC applied to a single known codepoint, which is a very
+different thing from the library-wide NFKC this repo refused, and it lands
+where every other extract in the mirror already is.
+
+It is a FOURTH repair and was not in the three Cameron approved.
+`library`'s judgment, which this session shares: repair A, leave B, not
+urgent, no HIV paper affected.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers
