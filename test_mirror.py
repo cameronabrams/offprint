@@ -6403,6 +6403,34 @@ def main():
     check(trap["new_body"] == trap["body"] and not trap["lig"],
           "and the body is left exactly as it was when it fires")
 
+    # The second run is the dangerous one, and this one nearly was. A˚´ is
+    # Angstrom followed by a stray acute: pass one composes the ring and
+    # leaves Å´, and Unicode HAS U+01FA (A with ring AND acute), so pass two
+    # would collapse it into a character the paper never contained -- and
+    # grep Å would then fail on it. Found by dry-running the script again
+    # after the live run, which is the only thing that would have shown it.
+    check(not rc.composes("\u00c5", "\u0301"),
+          "a base that ALREADY carries a diacritic does not compose again: "
+          "that refusal is what makes the pass idempotent")
+    check(rc.composes("A", "\u030a"),
+          "while a bare base still composes, so the repair still happens")
+    ang1 = rc.repair("---\nt: 1\n---\n\nonly 1.2 A\u02da\u00b4 , but less\n")
+    check("1.2 \u00c5\u00b4 ," in ang1["new_body"],
+          f"the ring composes and the stray acute is LEFT, not absorbed "
+          f"({ang1['new_body'].strip()[-24:]!r})")
+    ang2 = rc.repair("---\nt: 1\n---\n\n" + ang1["new_body"])
+    check(not ang2["acc"] and "\u01fa" not in ang2["new_body"],
+          "and a second pass does NOT collapse it into U+01FA, which is a "
+          "real character and the wrong word")
+    check(ang2["stranded"] and len(ang1["stranded"]) == 1,
+          f"the leftover is REPORTED rather than left in the 'not an accent' "
+          f"bucket, which means 'nothing to do' ({len(ang1['stranded'])})")
+    deg = rc.repair("---\nt: 1\n---\n\nincubated at 37\u02daC overnight\n")
+    check(not deg["stranded"] and not deg["acc"],
+          "a degree sign next to a BARE letter is not stranded: the test is "
+          "that the neighbour already carries a diacritic, not that it is a "
+          "letter -- 37˚C would otherwise be 272 false reports")
+
     stamped = rc.stamp_generated("---\ntitle: \"x\"\npages: 4\n---\n", ["3 ligature(s)"])
     check("repaired: 3 ligature(s)" in stamped and stamped.count("---") == 2,
           f"the front matter RECORDS that the body was repaired after "

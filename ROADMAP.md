@@ -4785,7 +4785,7 @@ extracts, reaching `WILK1996Glycoprotein` and `Caillat2021Structure`. The ring i
 "neither" cases are `37˚C` degree signs, refused without special-casing);
 the tilde stays excluded (67.3% compose on neither side, being maths).
 
-### Built: `recompose.py`, 0.64.0 — the ligature and accent repair
+### Built and RUN: `recompose.py`, 0.64.1 — the ligature and accent repair
 
 Cameron approved it 2026-12-21. Two operations in one sweep, never sharing a
 call: U+FB00–FB04 expanded by explicit table, and spacing diaeresis/acute/ring

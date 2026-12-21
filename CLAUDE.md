@@ -2064,7 +2064,42 @@ some not within one repair; withholding the searchability fix from 1,460
 files because 123 of them hold an undecidable surname would be a different
 and worse trade.
 
-**Until the sweep is actually run, and permanently for the 123 refused, this
+****It ran on 2026-12-21 and the second dry run is what found the bug.**
+`library` ran it `--write` over the whole mirror and verified by body diff
+against a fresh snapshot: 1,730 bodies changed, none shrank, ligatures
+166,049 → 4,427 and spacing marks 12,691 → 2,719. Plain-grep completeness
+roughly doubled — `significant` 1,266 → 2,255 files, `specific` 1,288 →
+2,184, `influence` 719 → 1,342, `Muller` 99 → 182. Of the findings cost, 26
+quotes broke and **12 long-broken ones were fixed**, having recorded the
+correct spelling all along.
+
+Then the residue was checked against the run's own output, which is the
+step worth copying. The 4,427 remaining ligatures are **100% vinculum
+runs**. The 2,719 remaining marks are 2,128 in the 123 refused files and
+587 that compose on neither side — **and four that nothing explained.**
+
+Those four are `A˚´`, Ångström followed by a stray acute, in
+`Grasnick2011Irregular` and `Hesse2010Bacterial`. The ring composes; the
+acute is left beside the `Å`. That much is correct. **What was not correct
+is that a second run would have collapsed `Å´` into `Ǻ`** — U+01FA is a
+real character, it is the wrong word, and `grep Å` stops finding it. The
+pass was not idempotent, in four places, and **nothing but running the dry
+run again after the live run would have shown it.** That is this file's
+standing warning — *a migration is at its most dangerous once it has
+succeeded* — arriving in the script written with that warning in its own
+docstring.
+
+Two fixes, 0.64.1. `composes` refuses a base that already carries a
+diacritic, which is what makes the pass idempotent; a second dry run now
+reports 0 changed and 2,936 already clean. And a mark left beside an
+already-accented letter is **named as stranded**, because the bucket it
+was falling into — "composes on neither side" — means *nothing to do*, and
+four marks were sitting in it that had something to do. The first version
+of that detector flagged 272 marks in 60 files by testing "adjacent to a
+letter", which catches every `37˚C`; the test is that the neighbour
+already carries a diacritic.
+
+Until the sweep is actually run, and permanently for the 123 refused, this
 stays a search discipline**: a grep of `text/` for a word containing `fi`,
 `fl`, `ff`, `ffi` or `ffl` must search both forms, and a search for a
 European surname must try the broken spelling. Flagging 1,460 extracts would

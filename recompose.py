@@ -136,7 +136,24 @@ VOWELS = set("aeiouyAEIOUY")
 
 
 def composes(letter: str, combining: str) -> bool:
-    """Does letter + combining mark collapse to one precomposed character?"""
+    """Does letter + combining mark collapse to ONE precomposed character?
+
+    A base that already carries a diacritic is refused, and that refusal is
+    what makes this pass idempotent. `A<U+02DA><U+00B4>` -- Angstrom followed
+    by a stray acute -- composes its ring on the first run and leaves
+    `<U+00C5><U+00B4>`. Unicode has U+01FA, A-with-ring-AND-acute, so a second
+    run would happily collapse that into a character the paper never contained
+    and that `grep <U+00C5>` no longer finds. Double-accented Latin is real,
+    but a publisher emitting two loose marks for one letter cannot be told
+    apart from a stray glyph, and guessing is what this whole script refuses
+    to do.
+
+    Found by dry-running the script again after the live run -- which is the
+    only thing that would have shown it, and is this repo's standing lesson
+    that a migration is at its most dangerous once it has succeeded.
+    """
+    if len(ud.normalize("NFD", letter)) > 1:
+        return False
     return len(ud.normalize("NFC", letter + combining)) == 1
 
 
@@ -220,7 +237,8 @@ def repair(raw: str) -> dict:
     generated, body = mm.split_generated(raw)
     is_ocr = "ocr: true" in generated[:600]
     res = {"ocr": is_ocr, "refusals": [], "lig": [], "acc": [],
-           "flag_moved": "", "body": body, "generated": generated}
+           "stranded": [], "flag_moved": "", "body": body,
+           "generated": generated}
 
     new_body, lig = expand_ligatures(body)
 
@@ -232,6 +250,25 @@ def repair(raw: str) -> dict:
             new_body, acc = apply_accents(new_body, decisions)
     res["lig"], res["acc"] = lig, acc
     res["new_body"] = new_body
+
+    # A mark whose neighbour is ANOTHER mark falls through both arms: it
+    # composes with neither side, so it is classified "not an accent" and left
+    # silently. `A<U+02DA><U+00B4>` is the real case -- four occurrences in two
+    # files. The ring composes to U+00C5 and the acute is then STRANDED beside
+    # it. Composing the ring is still right and refusing the whole file for a
+    # stray glyph would be worse, so the repair stands and the leftover is
+    # REPORTED. It is counted here rather than left in the "not an accent"
+    # bucket because that bucket means "nothing to do" -- and until this was
+    # measured against the run's own output, four marks sat in it that had
+    # something to do. A residue nobody can account for is the thing this
+    # whole family of bugs is made of.
+    res["stranded"] = [] if res["refusals"] else [
+        (m.start(), new_body[max(0, m.start() - 12):m.start() + 6])
+        for m in re.finditer("[" + "".join(SPACING) + "]", new_body)
+        if any(c.isalpha() and len(ud.normalize("NFD", c)) > 1
+               for c in (new_body[m.start() - 1] if m.start() else "",
+                         new_body[m.start() + 1]
+                         if m.start() + 1 < len(new_body) else ""))]
 
     if new_body != body:
         # The self-check the symbol re-read lacked until 0.61.0. Both flags are
@@ -294,6 +331,7 @@ def main() -> int:
             print(f"  ! {k}: no such extract")
 
     changed, clean, refused, moved, ocr_skipped = [], 0, [], [], 0
+    stranded = []
     manifest = []
     for p in files:
         raw = p.read_text(encoding="utf-8", errors="replace")
@@ -308,6 +346,8 @@ def main() -> int:
             # NAMES fixed and some not, within one repair.
         if r["ocr"] and any(c in r["body"] for c in SPACING):
             ocr_skipped += 1
+        if r["stranded"]:
+            stranded.append((p.stem, r["stranded"]))
         if not r["lig"] and not r["acc"]:
             clean += 1
             continue
@@ -343,6 +383,16 @@ def main() -> int:
         for k, why in refused:
             toks = ", ".join(sorted({t for _, t, _ in why})[:3])
             print(f"    {k}: {len(why)} undecidable ({toks})")
+    if stranded:
+        # Named, with the text, because the only useful form of "something is
+        # still wrong in N files" is which ones and what it looks like.
+        n = sum(len(v) for _, v in stranded)
+        print(f"\n  {n} mark(s) in {len(stranded)} file(s) are STRANDED beside a "
+              "letter and were not composed:")
+        for k, hits in stranded:
+            print(f"    {k}: " + "; ".join(repr(t) for _, t in hits[:2]))
+        print("    A mark whose neighbour is another mark composes with "
+              "neither side. The repair beside it still stands.")
     for k, why in moved:
         print(f"  ! {k}: a flag moved, so nothing was written -- {why}")
 
