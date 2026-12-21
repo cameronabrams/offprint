@@ -2181,6 +2181,43 @@ have destroyed them again, from a library that looked repaired. A
 destructive run leaves two things to undo, and the one that is not in
 `text/` is the one nobody looks at.
 
+## A decode is not a repair if nobody can search the result
+
+`library` found Greek arriving as **Hangul syllables** on 2026-12-21 and
+did the hard half: it is not a font guess but an **astral-plane
+truncation**. Something dropped the 0x10000 bit off Mathematical
+Alphanumeric Symbols, which lands them exactly in the Hangul block.
+`U+D70E + 0x10000 = U+1D70E MATHEMATICAL ITALIC SMALL SIGMA`, and 100% of
+the affected group decodes. **Arithmetic rather than inference, so it is
+the one character repair in this repo that needs no refusal logic** — and
+that is what separates it from every `½`, `¼` and `€` above, where the
+answer was font-specific and a table would have been a guess.
+
+Two disjoint groups, zero shared files. **Group A, 493 occurrences in 7
+files, is real content**: `Fan2021Molecular` read `of order 10 휇m in
+size`, so **10 μm printed as 10 m** — six orders of magnitude, silently,
+in grammatical text that quotes cleanly. **Group B, 378 in 6 files, is a
+ruled border** in CJK-typeset journals; it decodes to unassigned
+codepoints, carries nothing, and is counted in the quiet channel rather
+than beside refusals that need a person.
+
+**The decode alone would have read as fixed and would not have been.**
+U+1D70E is exactly as invisible to `grep σ` as U+D70E is — the
+mathematical alphanumerics are no more findable than the Hangul, and this
+whole class of work exists for findability. So the repair folds the
+decoded character to plain Greek, where the rest of the mirror already
+sits. That is NFKC on **one known codepoint in one known block**, which is
+a different operation from the library-wide NFKC refused above, and narrow
+enough that the run's minted-character list can be checked by eye: 132 σ,
+105 ε, 47 ν, 39 α, and so on down to 2 δ.
+
+**The range is Hangul SYLLABLES, and that precision was load-bearing
+immediately.** `Zeberg2020Major` carries U+1152, a Hangul *jamo*, as a
+correspondence marker in Nature's author block. It is outside
+`0xAC00–0xD7A3`, so it is untouched — `library` checked that against the
+range independently rather than taking it on trust, which is how that kind
+of boundary should be confirmed.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in

@@ -6459,6 +6459,39 @@ def main():
           f"the pass states every character it MINTED, which is the audit a "
           f"residue check cannot do ({sorted(set(mint['minted']))})")
 
+    # Greek arriving as Hangul: an astral-plane truncation, not a font guess.
+    # Something dropped the 0x10000 bit off Mathematical Alphanumeric Symbols.
+    # The decode is arithmetic, so no refusal logic -- but the decode is NOT
+    # the repair: U+1D707 is as invisible to a search for mu as U+D707 is.
+    mu = rc.repair("---\nt: 1\n---\n\nof order 10 \ud707m in size\n")
+    check("10 \u03bcm" in mu["new_body"],
+          f"Hangul decodes AND folds to plain Greek, so 10 um stops printing "
+          f"as 10 m ({mu['new_body'].strip()[-18:]!r})")
+    check("\U0001d707" not in mu["new_body"],
+          "it does not stop at U+1D707, which would read as fixed and still "
+          "answer a search for mu with nothing")
+    check(len(mu["greek"]) == 1 and mu["hangul_left"] == 0,
+          f"counted as its own operation ({len(mu['greek'])}, "
+          f"{mu['hangul_left']} left)")
+
+    border = rc.repair("---\nt: 1\n---\n\nrule \uc413\uc5a7 border\n")
+    check(not border["greek"] and border["hangul_left"] == 2,
+          f"a Hangul character that decodes to an UNASSIGNED codepoint is "
+          f"left alone and counted quietly: it is the ruled border of a "
+          f"CJK-typeset journal ({border['hangul_left']})")
+    check("\uc413" in border["new_body"], "and really is left in the body")
+
+    jamo = rc.repair("---\nt: 1\n---\n\ne-mail: \u1152 marker\n")
+    check(not jamo["greek"] and "\u1152" in jamo["new_body"],
+          "Hangul JAMO is outside the syllable range and is not touched -- "
+          "Zeberg2020Major's correspondence marker, which library checked "
+          "against this range independently")
+
+    twice_g = rc.repair("---\nt: 1\n---\n\n" + mu["new_body"])
+    check(not twice_g["greek"],
+          "and a second pass decodes nothing, so the operation is idempotent "
+          "like the other two")
+
     stamped = rc.stamp_generated("---\ntitle: \"x\"\npages: 4\n---\n", ["3 ligature(s)"])
     check("repaired: 3 ligature(s)" in stamped and stamped.count("---") == 2,
           f"the front matter RECORDS that the body was repaired after "

@@ -4802,7 +4802,7 @@ snapshot, verified by body diff rather than by grepping a flag. Expect
 `finding.py --replay` to report 17 records and every `source: extract`
 citations file over a changed extract to go stale.
 
-### Measured, NOT built: Greek arriving as Hangul
+### Built and RUN: Greek arriving as Hangul — 0.65.0
 
 `library` found it 2026-12-21 and did the hard part — it is not a font
 guess, it is an **astral-plane truncation**. Something dropped the 0x10000
@@ -4832,9 +4832,11 @@ U+03C3. That is NFKC applied to a single known codepoint, which is a very
 different thing from the library-wide NFKC this repo refused, and it lands
 where every other extract in the mirror already is.
 
-It is a FOURTH repair and was not in the three Cameron approved.
-`library`'s judgment, which this session shares: repair A, leave B, not
-urgent, no HIV paper affected.
+Cameron approved it separately. Shipped in 0.65.0 as a third operation in
+`recompose.py` rather than a fourth script: same manifest, same minted
+report, same before/after flag guard, and the other two operations are
+idempotent so a re-run does only the Greek work. Group B is left and
+counted quietly.
 
 ## Deliberately not doing
 

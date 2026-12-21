@@ -9,13 +9,19 @@ recompose.py -- make the mirror's extracts findable by a plain grep.
     uv run --script recompose.py --out ~/Sync/library            # DRY RUN
     uv run --script recompose.py --out ~/Sync/library --write
 
-Two operations, run in one pass and never sharing a call, because they are
+Three operations, run in one pass and never sharing a call, because they are
 different repairs that happen to need the same sweep.
 
 **Ligatures.** Half the library writes `fi` and `fl` as single characters, so
 `text/X.md` holding `re<U+FB01>ned` answers `grep refined` with a confident
 zero. 1,460 of 2,936 extracts carry U+FB01, 1,373 carry U+FB02. This expands
 U+FB00-FB04 by an EXPLICIT TABLE.
+
+**Greek arriving as Hangul.** An astral-plane truncation: something dropped
+the 0x10000 bit off Mathematical Alphanumeric Symbols, landing them in the
+Hangul syllable block, so `10 um` prints as `10 m` -- six orders of
+magnitude, silently, in grammatical text. Arithmetic rather than inference,
+so this is the one repair here that needs no refusal logic.
 
 **Accents.** Some publishers emit a spacing diacritic beside the letter it
 belongs to -- `Mu<U+00A8>ller`, `Nose<U+00B4>`, `A<U+02DA>` for Angstrom -- so
@@ -135,6 +141,22 @@ VINCULUM = re.compile("ﬃ{4,}")
 SPACING = {"¨": "̈", "´": "́", "˚": "̊"}
 VOWELS = set("aeiouyAEIOUY")
 
+# Greek that arrived as Hangul. NOT a font guess and not a look-alike
+# table: something dropped the 0x10000 plane bit off Mathematical
+# Alphanumeric Symbols, which lands them exactly in the Hangul syllable
+# block. U+D70E plus 0x10000 is U+1D70E MATHEMATICAL ITALIC SMALL SIGMA.
+# Because it is arithmetic rather than inference, this is the one repair
+# here that needs no refusal logic.
+#
+# THE DECODE IS NOT THE REPAIR, and stopping at it would look fixed:
+# U+1D70E is exactly as invisible to a search for sigma as the Hangul is.
+# So the decoded character is folded to plain Greek, where every other
+# extract in the mirror already sits. That is NFKC on ONE known codepoint
+# in ONE known block -- a different thing from the library-wide NFKC this
+# script refuses, and narrow enough to check by eye.
+HANGUL_FIRST, HANGUL_LAST = 0xAC00, 0xD7A3
+MATH_ALNUM = (0x1D400, 0x1D7FF)
+
 
 def composes(letter: str, combining: str) -> bool:
     """Does letter + combining mark collapse to ONE precomposed character?
@@ -156,6 +178,32 @@ def composes(letter: str, combining: str) -> bool:
     if len(ud.normalize("NFD", letter)) > 1:
         return False
     return len(ud.normalize("NFC", letter + combining)) == 1
+
+
+def decode_astral(body: str) -> tuple[str, list, int]:
+    """Undo the plane-bit truncation, then fold to plain Greek.
+
+    Returns the new body, the edits, and how many Hangul characters were
+    LEFT. Those leftovers are the ruled border of a CJK-typeset journal:
+    measured over this library they decode to unassigned codepoints and
+    carry no information, so they are counted quietly rather than reported
+    as work for a person.
+    """
+    out, changes, left = [], [], 0
+    for i, ch in enumerate(body):
+        if not (HANGUL_FIRST <= ord(ch) <= HANGUL_LAST):
+            out.append(ch)
+            continue
+        tgt = chr(ord(ch) + 0x10000)
+        folded = ud.normalize("NFKC", tgt)
+        if (MATH_ALNUM[0] <= ord(tgt) <= MATH_ALNUM[1]
+                and ud.name(tgt, "") and len(folded) == 1):
+            changes.append((i, ch, folded))
+            out.append(folded)
+        else:
+            left += 1
+            out.append(ch)
+    return "".join(out), changes, left
 
 
 def expand_ligatures(body: str) -> tuple[str, list]:
@@ -238,10 +286,11 @@ def repair(raw: str) -> dict:
     generated, body = mm.split_generated(raw)
     is_ocr = "ocr: true" in generated[:600]
     res = {"ocr": is_ocr, "refusals": [], "lig": [], "acc": [],
-           "stranded": [], "flag_moved": "", "minted": "", "body": body,
-           "generated": generated}
+           "stranded": [], "flag_moved": "", "minted": "", "greek": [],
+           "hangul_left": 0, "body": body, "generated": generated}
 
-    new_body, lig = expand_ligatures(body)
+    new_body, greek, res["hangul_left"] = decode_astral(body)
+    new_body, lig = expand_ligatures(new_body)
 
     acc = []
     if not is_ocr:
@@ -249,7 +298,7 @@ def repair(raw: str) -> dict:
         res["refusals"] = refusals
         if not refusals:
             new_body, acc = apply_accents(new_body, decisions)
-    res["lig"], res["acc"] = lig, acc
+    res["lig"], res["acc"], res["greek"] = lig, acc, greek
     res["new_body"] = new_body
 
     # A mark whose neighbour is ANOTHER mark falls through both arms: it
@@ -287,7 +336,7 @@ def repair(raw: str) -> dict:
     # can never produce one, so this cannot fire today -- it is here to catch
     # the next person who loosens `composes`, which is exactly the edit that
     # caused it.
-    minted = "".join(a for _, _, a in lig + acc)
+    minted = "".join(a for _, _, a in lig + acc + greek)
     doubled = sorted({c for c in minted
                       if c.isalpha() and len(ud.normalize("NFD", c)) > 2})
     if doubled:
@@ -295,7 +344,7 @@ def repair(raw: str) -> dict:
                              + ", ".join(f"U+{ord(c):04X}" for c in doubled)
                              + ", which carries two diacritics")
         res["new_body"] = body
-        res["lig"], res["acc"] = [], []
+        res["lig"], res["acc"], res["greek"] = [], [], []
         return res
     res["minted"] = minted
 
@@ -309,7 +358,7 @@ def repair(raw: str) -> dict:
             if was != now:
                 res["flag_moved"] = f"{name}: {was!r} -> {now!r}"
                 res["new_body"] = body
-                res["lig"], res["acc"] = [], []
+                res["lig"], res["acc"], res["greek"] = [], [], []
     return res
 
 
@@ -362,6 +411,7 @@ def main() -> int:
     changed, clean, refused, moved, ocr_skipped = [], 0, [], [], 0
     stranded = []
     minted = Counter()
+    hangul_left, border_files = 0, set()
     manifest = []
     for p in files:
         raw = p.read_text(encoding="utf-8", errors="replace")
@@ -379,17 +429,23 @@ def main() -> int:
         if r["stranded"]:
             stranded.append((p.stem, r["stranded"]))
         minted.update(r["minted"])
-        if not r["lig"] and not r["acc"]:
+        hangul_left += r["hangul_left"]
+        if r["hangul_left"]:
+            border_files.add(p.stem)
+        if not r["lig"] and not r["acc"] and not r["greek"]:
             clean += 1
             continue
         did = ([f"{len(r['lig'])} ligature(s)"] if r["lig"] else []) + \
-              ([f"{len(r['acc'])} accent(s)"] if r["acc"] else [])
+              ([f"{len(r['acc'])} accent(s)"] if r["acc"] else []) + \
+              ([f"{len(r['greek'])} greek"] if r["greek"] else [])
         changed.append((p.stem, did))
         base = len(r["generated"])
         for off, before, after in r["lig"]:
             manifest.append((p.stem, "ligature", base + off, before, after))
         for off, before, after in r["acc"]:
             manifest.append((p.stem, "accent", base + off, before, after))
+        for off, before, after in r["greek"]:
+            manifest.append((p.stem, "greek", base + off, before, after))
         if args.write:
             p.write_text(stamp_generated(r["generated"], did) + r["new_body"],
                          encoding="utf-8")
@@ -414,6 +470,14 @@ def main() -> int:
         for k, why in refused:
             toks = ", ".join(sorted({t for _, t, _ in why})[:3])
             print(f"    {k}: {len(why)} undecidable ({toks})")
+    if hangul_left:
+        # Quiet channel on purpose. These are ruled borders, they decode to
+        # unassigned codepoints, and printing them beside the refusals that
+        # need a person is the mistake zotero_inbox's leftover line made.
+        print(f"  {hangul_left} Hangul character(s) in {len(border_files)} "
+              "file(s) left alone: they decode to nothing and are the ruled "
+              "border of a CJK-typeset journal")
+
     if minted:
         # Every character this pass PUT INTO the mirror, counted. A reviewer
         # reading this list would have seen U+01FA in the dry run, before

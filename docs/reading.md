@@ -251,6 +251,9 @@ Two repairs exist, both deterministic and neither a guess:
   more `ﬃ` is a square-root vinculum and is left alone.
 - **accent** — `Mu¨ller` written back as `Müller`, where the publisher
   emitted a spacing diacritic beside the letter it belongs to.
+- **greek** — a Greek letter that arrived as a Hangul syllable, because
+  something dropped a plane bit off the mathematical-italic form. `10 휇m`
+  written back as `10 μm`, which had been printing as `10 m`.
 
 Nothing is substituted on a guess. Where the mark could belong to either
 neighbouring letter and no rule decides — `Kra¨usslich`, `Doman´ski` — the
