@@ -50,12 +50,38 @@ Where a code cannot be identified it is **reported, never guessed at**, in a
 symbols: 2 unidentified (U+242E, U+2432)
 ```
 
+Where a character cannot be identified by **either** reader it is deleted, as
+it always has been, and from 0.61.0 the line says how many and the extract
+carries a banner:
+
+```
+symbols: 7 character(s) dropped, unidentified by either reader
+```
+
+**That count is exact, not an estimate.** The run held those characters before
+it deleted them. Nothing in the body could recover the number afterwards,
+which is the whole hazard: the sentence closes up over the hole and reads as
+English. `Pinto2019Structural` renders *"average tilt angles of 18° ± 5°"* and
+extracted *"average tilt angles of 18 ± 5 ,"* — a value that has lost its unit
+and quotes cleanly as a different quantity. **Check every number, unit, sign
+and Greek letter you take from an extract carrying this line.**
+
+Three causes are reported separately, because they are not the same news.
+`unidentified` means the character survived into the body as a visible
+placeholder you can see. `dropped, unidentified by either reader` means it is
+gone. `dropped, no second reader available` means pdftotext was not installed
+on the machine that extracted it, so re-extracting elsewhere may recover
+something.
+
 **An extract with no `symbols:` line has NOT been checked — it does not mean
 nothing was lost.** Every extract written before 2026-12-17 lacks the line, and
 some of those are lossy; the line appears only on files the current extractor
 has read and found something it could not place. So its absence is silence, not
 a clean bill of health. A paper whose argument turns on a Greek letter is worth
-checking against the PDF if its extract predates the fix.
+checking against the PDF if its extract predates the fix. The dropped-character
+half of the line cannot be swept into an old extract either, for the same
+reason `columns:` cannot: it is a count taken from the PDF, not a property of
+the body, so only a re-extraction can produce it.
 
 ### `symbol_font:` — characters that stand for other characters
 
@@ -84,6 +110,15 @@ symbol_font: 33 look-alike(s) (¼ Þ ð þ); 3 D-for-delta token(s) (DGaa, DGapp
 measured across this library, `Þ` is a close bracket in `Hessa2005Recognition`
 and `≠` in `Aharoni1997Detection`. The flag tells you to render the page; it
 does not claim to know what the page says.
+
+**The counts are a floor and the line says so.** Every one of the three probes
+keys on a character that is not ordinary ASCII, so a Greek letter
+transliterated into a Latin one is invisible to all of them.
+`Pinto2019Structural` reported `1 D-for-delta token(s)` over a file that also
+writes `a` for each of eleven alphas, `q` for θ, `4` for Φ and `b` for β —
+and whose one reported token was a stereochemistry `D-` at that. Read the
+evidence as proof that this paper's typesetting does it, never as an
+inventory of where.
 
 As with `symbols:`, **absence means not assessed.** Measured on 2026-12-18,
 559 of 2,920 extracts — 19% — trip this test. They were flagged by a one-off

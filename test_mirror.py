@@ -441,7 +441,8 @@ def main():
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    body, pages, chars, content, _pf, note, _sym, _col = mm.extract_pdf_text(pdf_bytes)
+    body, pages, chars, content, _pf, note, _sym, _col, _dr = \
+        mm.extract_pdf_text(pdf_bytes)
     check(pages == 2, f"page count read ({pages})")
     check("<!-- p. 1 -->" in body and "<!-- p. 2 -->" in body, "page markers emitted")
     check("catalysis efficiency" in body, "hyphenation across a line break repaired")
@@ -449,7 +450,7 @@ def main():
 
     scan = pymupdf.open()
     scan.new_page()  # a page with no text layer, as a scan would be
-    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _ = \
+    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _, _ = \
         mm.extract_pdf_text(scan.tobytes())
     scan.close()
     check(empty_chars < mm.MIN_CHARS_PER_PAGE * max(empty_pages, 1),
@@ -464,7 +465,7 @@ def main():
     for _ in range(29):
         page = stamped.new_page()
         page.insert_text((72, 72), stamp, fontsize=9)
-    st_body, st_pages, st_chars, st_content, st_frac, _, _, _ = \
+    st_body, st_pages, st_chars, st_content, st_frac, _, _, _, _ = \
         mm.extract_pdf_text(stamped.tobytes())
     stamped.close()
     check(st_chars >= mm.MIN_CHARS_PER_PAGE * st_pages,
@@ -480,7 +481,7 @@ def main():
         page.insert_textbox(pymupdf.Rect(72, 90, 420, 700),
                             (f"Section {n} discusses the integrator in detail. " * 12),
                             fontsize=9)
-    r_body, r_pages, r_chars, r_content, r_frac, _, _, _ = \
+    r_body, r_pages, r_chars, r_content, r_frac, _, _, _, _ = \
         mm.extract_pdf_text(real.tobytes())
     real.close()
     check(r_content > mm.MIN_CHARS_PER_PAGE * r_pages,
@@ -517,17 +518,18 @@ def main():
     pymupdf.Page.get_text = soup_page_two
     try:
         good = "The fallback read this page properly and at length. " * 10
-        b1, p1, c1, k1, _f1, n1, _s1, _c1 = mm.extract_pdf_text(
+        b1, p1, c1, k1, _f1, n1, _s1, _c1, _d1 = mm.extract_pdf_text(
             pdf_bytes, fallback=lambda d: ["", good])
         check("fallback read this page" in b1 and ",   , ," not in b1,
               "a garbled page is replaced by the fallback's reading")
         check("re-read with pdftotext" in n1, f"repair is noted ({n1!r})")
-        b2, p2, c2, k2, _f2, n2, _s2, _c2 = mm.extract_pdf_text(
+        b2, p2, c2, k2, _f2, n2, _s2, _c2, _d2 = mm.extract_pdf_text(
             pdf_bytes, fallback=lambda d: None)
         check("<!-- p. 2 -->" not in b2 and "<!-- p. 1 -->" in b2,
               "an unrepairable garbled page is dropped, marker and all")
         check("dropped" in n2, f"drop is noted ({n2!r})")
-        b3, *_, n3, _s3, _c3 = mm.extract_pdf_text(pdf_bytes, fallback=lambda d: ["", soup])
+        b3, *_, n3, _s3, _c3, _d3 = mm.extract_pdf_text(pdf_bytes,
+                                                      fallback=lambda d: ["", soup])
         check("<!-- p. 2 -->" not in b3 and "dropped" in n3,
               "a fallback that is garbled too does not rescue the page")
     finally:
@@ -633,7 +635,8 @@ def main():
         cp.insert_text((60, 110 + 14 * i), LEFT[i], fontsize=9)
         cp.insert_text((320, 110 + 14 * i), RIGHT[i], fontsize=9)
     col_bytes = col.tobytes(); col.close()
-    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols = mm.extract_pdf_text(col_bytes)
+    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols, _cd = \
+        mm.extract_pdf_text(col_bytes)
     check("feed is preheated" in cbody and "Transport limitations" in cbody,
           "the interleaved PDF still carries all its text")
     check(cbody.index("as the next section reports")
@@ -659,9 +662,19 @@ def main():
     bp.insert_text((60, 240), "the \x01-carboxylate of the mutant", fontsize=9)
     both_bytes = both.tobytes(); both.close()
     bcols = mm.extract_pdf_text(
-        both_bytes, fallback=lambda d: ["pdftotext read this page instead"])[7]
+        both_bytes,
+        fallback=lambda d: ["pdftotext read this \u2424-page instead"])[7]
     check(bcols == (0, 0),
           f"a re-cut page the symbol path then overwrote is not reported ({bcols})")
+    # And the converse, which 0.61.0 made reachable: a re-read that recovers
+    # nothing does not overwrite the page, so the re-cut is what shipped and
+    # the run DOES get to report it. The two halves have to be asserted
+    # together -- an overwrite rule that always suppresses is the same bug in
+    # the other direction.
+    kcols = mm.extract_pdf_text(
+        both_bytes, fallback=lambda d: ["pdftotext read this page instead"])[7]
+    check(kcols == (1, 0),
+          f"and one the symbol path declined to overwrite still is ({kcols})")
 
     # The front matter, and which half of it earns a banner.
     d_recut = mm.text_document(DOCS[0], "K", "body", 1, 4, columns=(3, 0))
@@ -705,7 +718,7 @@ def main():
                                "ligated the \x01-carboxylate and the \x02-amino group")
     sym_bytes = sym.tobytes(); sym.close()
     tt_good = ["ligated the ␤-carboxylate and the ⑀-amino group"]
-    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco = mm.extract_pdf_text(
+    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco, _sdr = mm.extract_pdf_text(
         sym_bytes, fallback=lambda d: tt_good)
     check("β-carboxylate" in sb and "ε-amino" in sb,
           "a Symbol-font page is re-read and its Greek restored end to end")
@@ -713,17 +726,88 @@ def main():
     check(ssym == "", "with no symbols: line when everything was identified")
 
     tt_left = ["ligated the ␤-carboxylate and the ␮-amino group"]
-    *_r, lsym, _lco = mm.extract_pdf_text(sym_bytes, fallback=lambda d: tt_left)
+    *_r, lsym, _lco, _ldr = mm.extract_pdf_text(sym_bytes,
+                                                fallback=lambda d: tt_left)
     check(lsym == "1 unidentified (U+242E)",
           f"a leftover codepoint is named in the front-matter value ({lsym!r})")
 
-    *_r2, nsym, _nco = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
-    check("dropped" in nsym and "pdftotext unavailable" in nsym,
+    *_r2, nsym, _nco, ndr = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
+    check("dropped" in nsym and "no second reader available" in nsym,
           f"and with no pdftotext the loss is STATED rather than silent ({nsym!r})")
+    check(ndr == 2,
+          f"the dropped count travels as a NUMBER beside the prose ({ndr!r})")
+
+    print("\nA re-read page is adopted only when it is better than the one it replaces")
+    # library, 2026-12-21: Pinto2019Structural page 9 shipped a pdftotext
+    # splice -- "a lipid composition analogous \u20acgger et al., 2006) revealed a
+    # 25 to that of the viral envelope (Bru tilted orientation" -- on a page
+    # PyMuPDF had read correctly, in exchange for nothing, because pdftotext
+    # deletes the same unmappable characters PyMuPDF does. Measured over 864
+    # symbol pages in the cache, 771 recover nothing and every one of them
+    # came back with its word sequence changed.
+    check(mm.unmapped_share("ordinary prose, 18 degrees") == 0.0,
+          "a page with no control character has nothing unmapped")
+    check(mm.unmapped_share("tilt angles of 18\x03 \u00b1 5\x03") > 0
+          and mm.unmapped_share("tilt angles of 18\x03 \u00b1 5\x03")
+          < mm.SYMBOL_PAGE_UNREADABLE,
+          "a sound page with a few Symbol glyphs is far below the threshold")
+    check(mm.unmapped_share("\x01\x01\x01A\x01\x01\x01B\x01\x01")
+          >= mm.SYMBOL_PAGE_UNREADABLE,
+          "and a page whose encoding is broken is far above it")
+    # Whitespace is excluded from both halves, but a control character Python
+    # CALLS whitespace arrived in place of a glyph and still counts as unmapped.
+    check(mm.unmapped_share("\x0b\x0b\x0bAB") > 0,
+          "a VT is unmapped, not a space, however isspace() reads it")
+
+    # THE PINTO SHAPE. PyMuPDF reads the page; pdftotext reads it differently
+    # and recovers nothing. The page must not move.
+    deg = pymupdf.open()
+    deg.new_page().insert_text((72, 100),
+                               "average tilt angles of 18\x03 and 5\x03 overall")
+    deg_bytes = deg.tobytes(); deg.close()
+    spliced = ["angles of 18 and 5 average tilt overall"]     # pdftotext's order
+    dbody, *_dr, dsym, _dco, ddr = mm.extract_pdf_text(
+        deg_bytes, fallback=lambda d: spliced)
+    check("average tilt angles of 18 and 5 overall" in dbody,
+          "PyMuPDF's reading stands when the re-read recovers nothing")
+    check("angles of 18 and 5 average tilt" not in dbody,
+          "so a splice present only in pdftotext's reading never enters the body")
+    check(ddr == 2 and "unidentified by either reader" in dsym,
+          f"and the characters it could not map are COUNTED, not silent ({dsym!r})")
+
+    # The other population, measured in the same census and the reason the
+    # gate is not simply "did it recover a letter": where the encoding is
+    # broken, pdftotext reads the paper and PyMuPDF reads a fraction of it.
+    # Allington2001New page 1 is 207 words against pdftotext's 582.
+    broke = pymupdf.open()
+    broke.new_page().insert_text((72, 100), "\x01\x01\x01\x01\x01\x01\x01\x01A\x01\x01")
+    broke_bytes = broke.tobytes(); broke.close()
+    real = ["the real text of this page, which PyMuPDF could not read at all"]
+    bbody, *_br, bsym, _bco, bdr = mm.extract_pdf_text(
+        broke_bytes, fallback=lambda d: real)
+    check("the real text of this page" in bbody,
+          "an UNREADABLE page is still replaced, though nothing was recovered")
+    check(bdr == 0, "and nothing is reported dropped, because nothing shipped lost")
+
+    # The three symbols: clauses are clauses, not a choice. They were an
+    # if/elif, which can only be right while a document has one kind of
+    # symbol page.
+    two = pymupdf.open()
+    two.new_page().insert_text((72, 100),
+                               "ligated the \x01-carboxylate and the \x02-amino group")
+    two.new_page().insert_text((72, 100),
+                               "average tilt angles of 18\x03 and 5\x03 overall")
+    two_bytes = two.tobytes(); two.close()
+    both = mm.extract_pdf_text(
+        two_bytes,
+        fallback=lambda d: ["ligated the \u2424-carboxylate and the \u242e-amino group",
+                            "angles of 18 and 5 average tilt overall"])[6]
+    check("unidentified" in both and "unidentified by either reader" in both,
+          f"a document with both kinds of page reports both ({both!r})")
 
     # The control direction: an ordinary page must not reach pdftotext at all.
     asked = []
-    plain_body, *_pr, plain_sym, _pco = mm.extract_pdf_text(
+    plain_body, *_pr, plain_sym, _pco, _pdr = mm.extract_pdf_text(
         pdf_bytes, fallback=lambda d: (asked.append(1), ["", ""])[1])
     check(plain_sym == "" and not asked,
           "a page with no control character is never re-read, and gets no line")
@@ -735,6 +819,40 @@ def main():
     check("symbols: 2 unidentified (U+242E)" in d_sym, "the line appears when something was lost")
     check("symbols:" not in d_clean,
           "and is absent otherwise -- absent means NOT ASSESSED, never 'nothing was lost'")
+
+    # ...and from 0.61.0 it carries a BANNER as well, because a deleted
+    # character is the quietest of the three hazards, not the mildest.
+    # library, 2026-12-21: Pinto2019Structural renders `18 degree-sign +/- 5
+    # degree-sign` and extracts `18 +/- 5 ,` -- a value that lost its unit,
+    # reads as English and quotes cleanly as a different quantity.
+    d_drop = mm.text_document(DOCS[0], "Pinto2019Structural", "body", 1, 4,
+                              symbols="7 character(s) dropped", dropped=7)
+    check("could not be read and were removed" in d_drop,
+          "a dropped character earns a banner, not just a front-matter line")
+    check("get_pdf.py Pinto2019Structural" in d_drop,
+          "which names the command that renders the page")
+    check("1 character in this file" in
+          mm.dropped_banner("K", 1, "zotero", "panacea"),
+          "and one dropped character is singular")
+    check("could not be read" not in d_clean,
+          "a clean extract gets no such banner")
+    # Not for an OCR extract: --ocr throws the text layer away, so a count of
+    # what the text layer lost describes characters no reader of this file
+    # could find.
+    d_ocr = mm.text_document(DOCS[0], "K", "body", 1, 4, ocr=True,
+                             symbols="7 character(s) dropped", dropped=7)
+    check("could not be read and were removed" not in d_ocr
+          and "symbols:" not in d_ocr,
+          "and an OCR extract gets neither, because neither describes its body")
+    # The three stack. They are different hazards with different remedies,
+    # unlike the OCR pair where one states the other's case in the stronger
+    # form and printing both would contradict itself.
+    d_all = mm.text_document(DOCS[0], "K", "the DGapp is \u00bc here", 1, 4,
+                             symbols="2 character(s) dropped", dropped=2,
+                             columns=(0, 1))
+    check(("may stand for symbols" in d_all) and ("interleave two typeset" in d_all)
+          and ("could not be read and were removed" in d_all),
+          "all three symbol/order banners stack when all three apply")
 
     print("\nSymbol-font TRANSLITERATION is flagged, and nothing is substituted")
     # library, 2026-12-18: Hessa2005Recognition extracted as clean ocr:false
@@ -784,6 +902,22 @@ def main():
           "a word joined onto R&D is not a delta either")
     check("ligature run" in mm.symbol_font_suspect("k(f) 1=cosh L \ufb03\ufb03\ufb03\ufb03\ufb03 2pif"),
           "a run of ffi ligatures -- a square-root vinculum -- is flagged")
+    # A FLOOR, AND THE LINE SAYS SO. library, 2026-12-21: the whole of
+    # Pinto2019Structural's evidence read `1 D-for-delta token(s)` over a file
+    # that also writes `a` for 11 alphas, `q` for theta, `4` for Phi and `b`
+    # for beta. Every route here keys on a character that is not ordinary
+    # ASCII, so a Greek letter transliterated to a Latin one is invisible to
+    # all three by construction -- the character-class blindness that the
+    # column gate has too, in a different place.
+    check(mm.symbol_font_suspect(hessa).endswith("a floor, not a tally"),
+          "the evidence line says it is a floor, so a count cannot read as a tally")
+    check(mm.symbol_font_suspect("ordinary prose about a helix") == "",
+          "and a clean body gets the empty string, not a bare disclaimer")
+    pinto = ("n-Octyl-b-DGlucopyranoside, the tilt angle, q, and the bending "
+             "angle, 4, of the a helix")
+    check("a floor" in mm.symbol_font_suspect(pinto)
+          and "q" not in mm.symbol_font_suspect(pinto).split(";")[0],
+          "the Pinto line reports its one token and claims nothing about the rest")
     check(mm.symbol_font_suspect("the e\ufb03cient di\ufb00usion coe\ufb03cient") == "",
           "but ordinary ligatures inside words are not")
 

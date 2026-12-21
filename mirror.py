@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.60.0"
+__version__ = "0.61.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -804,13 +804,18 @@ DONE_STATUSES = ("ok", "ocr", "garbled", "no-text", "not-pdf")
 #      carries a text layer reaches OCR
 #   3  2026-10-04: that fraction measured on CONTENT rather than raw text, so a
 #      stamp repeated on every image page stops counting as text
+#   4  2026-12-19: a page read in the wrong ORDER is re-cut from its own
+#      geometry, so an interleaved two-column page stops shipping as prose
+#   5  2026-12-21: a symbol-font page is re-read with pdftotext only when that
+#      reading is better, so a page PyMuPDF read correctly stops being
+#      replaced by one it did not
 #
 # `Kirkpatrick1983Optimization` is why this exists. It was extracted under
 # rules 1, stored `ok`, and the run that shipped rules 2 skipped it as already
 # done -- so the fix never reached the one paper it was written for. Every
 # improvement to extraction has this shape: the papers that would benefit are
 # exactly the ones already marked finished.
-EXTRACT_RULES = 4
+EXTRACT_RULES = 5
 
 
 def content_of_extract(text: str) -> int:
@@ -1309,10 +1314,11 @@ def page_text(page) -> tuple[str, bool, bool]:
     return "".join(text + "\n" for _, text in fixed), True, False
 
 
-def extract_pdf_text(data: bytes, fallback=pdftotext_pages
-                     ) -> tuple[str, int, int, int, float, str, str, str]:
+def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
+        str, int, int, int, float, str, str, tuple[int, int], int]:
     """Return (body, pages, characters, content characters, page fraction,
-    note, symbols, (pages re-cut, pages still out of order)).
+    note, symbols, (pages re-cut, pages still out of order), characters
+    dropped).
 
     The body keeps every character of every readable page; only the *decision*
     about whether this is a text layer uses the boilerplate-stripped count.
@@ -1327,6 +1333,11 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
     instead, by `recut_columns`, and ``columns`` says so either way -- a page
     that is out of order and could not be re-cut is the bad news, and it is
     reported rather than quietly left to read as prose.
+
+    A character neither reader can map is DELETED, as it always has been, and
+    the last element is how many. It is an exact count taken before the
+    deletion, not an estimate recovered from the body afterwards -- nothing
+    in the body can be: the hole closes up and reads as prose.
     """
     import pymupdf  # imported lazily so --attachments none needs no PDF stack
 
@@ -1376,12 +1387,33 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
     # SYMBOL-FONT PAGES. A control character in a text layer is never real
     # text, so its presence is the signal that PyMuPDF could not map the font.
     # Such a page is re-read with pdftotext and remapped; see SYMBOL_GREEK.
+    #
+    # **The re-read page is adopted only when it is worth adopting**, which
+    # until 0.61.0 it was not asked. Taking pdftotext's page means taking its
+    # reading order and its line breaks for the whole page in exchange for a
+    # few characters, and measured over the cache that exchange is usually
+    # one-sided: of 864 symbol pages, 771 recover NOTHING and not one of them
+    # comes back with PyMuPDF's word sequence intact. On
+    # `Pinto2019Structural` page 9 the swap imported a line splice -- "a lipid
+    # composition analogous €gger et al., 2006) revealed a 25 to that of the
+    # viral envelope (Bru tilted orientation" -- onto a page PyMuPDF had read
+    # correctly, and recovered not one character for it. That is the
+    # `recut_columns` self-check one function over: a repair has to be better
+    # on the page in front of it, not on average.
+    #
+    # Two things make it worth adopting, and nothing else does.
     symbol_pages = [i for i, raw in enumerate(raw_pages) if CONTROL_CHARS.search(raw)]
-    recovered, unmapped, lost = 0, set(), 0
+    recovered, unmapped, lost_nomap, lost_noreader = 0, set(), 0, 0
     for i in symbol_pages:
         alt = alt_pages()
-        if alt is not None and i < len(alt) and alt[i].strip():
-            fixed, n, left = recover_symbol_text(alt[i])
+        if alt is None or i >= len(alt) or not alt[i].strip():
+            # No pdftotext, or it read nothing: the characters are about to be
+            # deleted by strip_control exactly as before. Say how many, rather
+            # than let the silent version stand.
+            lost_noreader += len(CONTROL_CHARS.findall(raw_pages[i]))
+            continue
+        fixed, n, left = recover_symbol_text(alt[i])
+        if n or unmapped_share(raw_pages[i]) >= SYMBOL_PAGE_UNREADABLE:
             raw_pages[i] = fixed
             # pdftotext's reading of this page is what ships now, and its
             # order was never judged -- there is no geometry for it. So the
@@ -1392,10 +1424,14 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
             recovered += n
             unmapped.update(left)
         else:
-            # No pdftotext, or it read nothing: the characters are about to be
-            # deleted by strip_control exactly as before. Say how many, rather
-            # than let the silent version stand.
-            lost += len(CONTROL_CHARS.findall(raw_pages[i]))
+            # PyMuPDF's page stands. Its control characters are deleted by
+            # strip_control in a moment, so COUNT them: the run holds the
+            # number, and a count taken before the deletion is worth more than
+            # any probe of the body afterwards could be. Note what is NOT
+            # carried over -- `left`, the codepoints pdftotext could not
+            # identify. Those describe pdftotext's page, and pdftotext's page
+            # is not what ships.
+            lost_nomap += len(CONTROL_CHARS.findall(raw_pages[i]))
 
     chunks, chars = [], 0
     for n, raw in enumerate(raw_pages, 1):
@@ -1417,23 +1453,43 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages
     # 2,876 files nobody has re-read, which is the standing-sentence trap this
     # repo keeps falling into; an absent line therefore means NOT ASSESSED, and
     # the docs say so rather than letting it read as "nothing was lost".
-    symbols = ""
+    #
+    # THREE CLAUSES, NOT A CHOICE BETWEEN THEM. They were an if/elif, which
+    # could only ever have been right while a document had one kind of symbol
+    # page; it can have all three. And the dropped-character clause used to
+    # read "pdftotext unavailable", which from 0.61.0 is one of two causes and
+    # was always a cause the test had not checked -- the other is that
+    # pdftotext read the page and identified nothing in it either. Each clause
+    # now asserts only what its own branch established.
+    said = []
     if unmapped:
-        symbols = f"{len(unmapped)} unidentified ({', '.join(sorted(unmapped))})"
-    elif lost:
-        symbols = f"{lost} character(s) dropped, pdftotext unavailable"
+        said.append(f"{len(unmapped)} unidentified "
+                    f"({', '.join(sorted(unmapped))})")
+    if lost_nomap:
+        said.append(f"{lost_nomap} character(s) dropped, unidentified by "
+                    "either reader")
+    if lost_noreader:
+        said.append(f"{lost_noreader} character(s) dropped, no second reader "
+                    "available")
+    symbols = "; ".join(said)
 
     # TWO COUNTS, not the sentence they turn into. The second of them decides
     # whether the extract gets a banner, and a decision taken by matching a
     # phrase in a message is one this repo has already paid for: a wording
     # change would silently turn the warning off.
     columns = (len(recut_pages), len(unordered_pages))
+    # And the same reasoning for the dropped count, which travels as a NUMBER
+    # beside `symbols` rather than being read back out of it. `symbols` is
+    # prose for a person; a banner that appeared only when a particular phrase
+    # survived a rewording is a banner that turns itself off.
+    dropped = lost_nomap + lost_noreader
 
     # The page fraction travels with the rest because it needs the RAW pages,
     # which only exist in here: boilerplate has to be found while the lines are
     # still lines, and the caller only ever sees the joined body.
     return ("\n\n".join(chunks), pages, chars, content_chars(raw_pages),
-            page_text_fraction(raw_pages), "; ".join(notes), symbols, columns)
+            page_text_fraction(raw_pages), "; ".join(notes), symbols, columns,
+            dropped)
 
 
 def require_ocr_stack() -> None:
@@ -1551,6 +1607,41 @@ SYMBOL_GREEK = {"␣": "α", "␤": "β",
                 "␥": "γ", "⑀": "ε"}
 # Control Pictures + OCR blocks: where this family of broken CMaps lands.
 SYMBOL_SUSPECT = re.compile(r"[␀-⑟]")
+# How much of a page PyMuPDF has to have failed on before its reading of that
+# page is worth throwing away for pdftotext's -- the second of the only two
+# reasons to adopt the re-read, the first being that it recovered a letter.
+#
+# **The threshold sits in an empty band, which is the only kind worth
+# having.** Measured 2026-12-21 over 864 symbol pages in 383 cached PDFs, the
+# 771 that recover nothing fall into two populations with nothing between
+# them. Where the encoding is sound and a few glyphs are Symbol-font, the
+# share tops out at 0.047 and the two readers return comparable pages
+# (`10.1007_s41101-017-0018-2` p11: 699 words against 716). Where the encoding
+# is BROKEN the share starts at 0.692 and PyMuPDF returns a fraction of the
+# page (`Allington2001New` p1: 207 words against 582, because the page's
+# spaces are control characters too). Nothing at all between 0.047 and 0.692.
+#
+# The tempting second signal is the ratio of the two word counts, and it does
+# NOT separate them: `Allington2001New` p7 is 344/295 = 1.17 and an ordinary
+# prose page reaches 1.08. One measured test in a wide gap beats two that
+# overlap.
+SYMBOL_PAGE_UNREADABLE = 0.25
+
+
+def unmapped_share(text: str) -> float:
+    """The share of a page's visible characters that PyMuPDF could not map.
+
+    Control characters counted against everything visible, control characters
+    included, so the value is bounded by 1 and reads as a fraction of the
+    page. Whitespace is excluded from both halves because a page's share of
+    spaces says nothing about its encoding -- but a control character that
+    Python calls whitespace (VT, FF) is still counted as unmapped, since it
+    arrived in place of a glyph.
+    """
+    ctrl = len(CONTROL_CHARS.findall(text))
+    readable = sum(1 for c in text
+                   if not c.isspace() and not CONTROL_CHARS.match(c))
+    return ctrl / (ctrl + readable) if ctrl + readable else 0.0
 
 
 def recover_symbol_text(text: str) -> tuple[str, int, list[str]]:
@@ -1634,7 +1725,19 @@ def symbol_font_suspect(body: str) -> str:
                      f"({', '.join(deltas[:4])})")
     if runs:
         found.append(f"{runs} ligature run(s)")
-    return "; ".join(found)
+    # **A FLOOR, AND THE LINE HAS TO SAY SO.** `library` filed this on
+    # 2026-12-21 against `Pinto2019Structural`, whose whole evidence line read
+    # `1 D-for-delta token(s) (DGlucopyranoside)` over a file that also writes
+    # `a` for every α (11 of them), `q` for θ, `4` for Φ and `b` for β -- and
+    # whose one reported token is a stereochemistry D at that, the exclusion
+    # above having missed it because the file spells the sugar `D-glucosid`
+    # elsewhere and never `D-Glucopyranoside`. Every route here keys on a
+    # character that is not ordinary ASCII, so a Greek letter transliterated
+    # to a Latin one is invisible to all three BY CONSTRUCTION, exactly as the
+    # character-class gates are blind to interleaved columns. The count is
+    # what three probes saw; it is never the extent of the damage, and a bare
+    # number invites the opposite reading.
+    return "; ".join(found) + ("; a floor, not a tally" if found else "")
 
 
 def symbol_font_banner(key: str, suspect: str, pdf: str, where: str) -> str:
@@ -1658,7 +1761,44 @@ def symbol_font_banner(key: str, suspect: str, pdf: str, where: str) -> str:
         "varies by font, so nothing here is substituted and no mapping is "
         "implied. **Do not quote an equation, an inequality, a sign or a "
         f"Greek letter out of this file** — render the page with {page} "
-        f"and read it there. Found: {suspect}."
+        f"and read it there. Found: {suspect}. **That is what three probes "
+        "could see, not the extent of it**: each keys on a character that is "
+        "not ordinary ASCII, so an α arriving as `a`, a θ as `q` or a Φ as "
+        "`4` is invisible to every one of them."
+    )
+
+
+def dropped_banner(key: str, dropped: int, pdf: str, where: str) -> str:
+    """The warning above an extract that lost characters it could not read.
+
+    The third hazard of this family and the quietest. The look-alike case
+    puts a wrong character on the page, the interleave case puts the right
+    characters in the wrong order; here the character is simply gone and the
+    sentence closes up over it. `library` found the shape that costs most on
+    2026-12-21: `Pinto2019Structural` renders `average tilt angles of 18° ±
+    5°` and extracts `average tilt angles of 18 ± 5 ,` -- a value that has
+    lost its unit, reads as English, and quotes cleanly as a different
+    quantity.
+
+    The count is EXACT and needs no probe, which is what makes this flag
+    unlike `symbol_font:` above. The run held the characters before it
+    deleted them. Nothing in the body can be recovered afterwards, which is
+    also why an extract written before 0.61.0 can never grow this line
+    without the PDF.
+    """
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    chars = "character" if dropped == 1 else "characters"
+    return (
+        f"> **{dropped} {chars} in this file could not be read and were "
+        "removed.** This paper's text layer carries glyphs in a font no "
+        "reader here could map, and an unmappable character is deleted "
+        "rather than guessed at. **Nothing marks where they were**, and the "
+        "sentence closes up over the hole: the expensive case is a value "
+        "that loses its unit — a degree sign, an exponent, a Greek "
+        "subscript — and goes on reading as a plain number. **Check every "
+        "number, unit, sign and Greek letter you take from this file "
+        f"against the rendered page** with {page}."
     )
 
 
@@ -1699,7 +1839,8 @@ def clean_page_text(text: str) -> str:
 
 def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
                   ocr: bool = False, attachment: str = "", pdf: str = "zotero",
-                  symbols: str = "", columns: tuple[int, int] = (0, 0)) -> str:
+                  symbols: str = "", columns: tuple[int, int] = (0, 0),
+                  dropped: int = 0) -> str:
     ids = doc.get("identifiers") or {}
     authors = "; ".join(
         f"{(p.get('last_name') or '').strip()}, {(p.get('first_name') or '').strip()}".strip(", ")
@@ -1739,6 +1880,15 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # 2026-12-17 lacks the line and some of them ARE lossy. A flag that is
     # present only on bad news cannot make a false claim about the silent
     # majority, which an always-written `symbols: ok` would.
+    #
+    # Both halves are dropped for an OCR extract, because neither describes
+    # the body that shipped: `--ocr` throws the text layer away and rasterises
+    # the page, so a count of what the text layer lost is a statement about
+    # characters no reader of this file can find. Same reasoning as the
+    # `symbol_font:` exclusion below, applied to the flag it was not applied
+    # to in 0.58.0.
+    if ocr:
+        symbols, dropped = "", 0
     if symbols:
         front.append(f"symbols: {symbols}")
     # THE OTHER symbol flag, and a separate key on purpose. `symbols:` above is
@@ -1848,6 +1998,16 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # mistake, and the reason this is a count and not a flag.
     if spliced:
         front += [splice_banner(key, spliced, pdf, where), ""]
+    # And the third of the family. It stacks with both of the above because
+    # the three are different hazards with different remedies and a reader
+    # who meets only one of them has been told two thirds of the truth --
+    # unlike the OCR pair, where one banner states the other's case in the
+    # stronger form. `symbols:` carried no banner at all until 0.61.0, which
+    # left the quietest of the three hazards as a front-matter line a reader
+    # scrolls past; a deleted degree sign is not milder than a wrong
+    # character, it is only harder to see.
+    if dropped:
+        front += [dropped_banner(key, dropped, pdf, where), ""]
     check = ("check the PDF itself before quoting either" if pdf != "local"
              else f"check the PDF itself before quoting either, on {where}")
     front += [
@@ -2387,7 +2547,7 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                         continue
 
                     body, pages, chars, content, page_frac, garble, symbols, \
-                        columns = extract_pdf_text(data)
+                        columns, dropped = extract_pdf_text(data)
                     from_ocr = False
                     # Thin by volume, OR text on too few of its own pages. The
                     # second catches a scan whose cover page carries the whole
@@ -2472,7 +2632,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                  pdf=("local" if str(f.get("id", "")).startswith("store-")
                                                       else "zotero"),
                                                  symbols=symbols,
-                                                 columns=columns)
+                                                 columns=columns,
+                                                 dropped=dropped)
                         # Belt and braces. clean_page_text has already stripped
                         # these per page; if any reach here, something built text
                         # by another route and the extract would be invisible to

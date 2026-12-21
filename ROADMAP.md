@@ -4592,6 +4592,70 @@ geometry, so unlike `symbol_font:` it cannot be swept into existing files —
 it needs the PDF, and the mirror holds 261 against 2,929 extracts.
 Re-extraction is the only route, and it belongs to the library session.
 
+### A repair with no check on itself — 0.61.0
+
+`library` filed an undercount against `symbol_font:` on 2026-12-21 and the
+undercount was real, but the file they filed it against had a larger problem.
+`Pinto2019Structural` page 9 shipped *"a lipid composition analogous €gger et
+al., 2006) revealed a 25 to that of the viral envelope (Bru tilted
+orientation"* — two lines spliced out of order on a page **PyMuPDF had read
+correctly**. The splice came from the symbol-font repair: a page holding any
+control character is re-read with pdftotext and pdftotext's reading of the
+whole page is adopted, and on that page it recovered nothing at all.
+
+Measured over 864 such pages in 383 cached PDFs, **771 recover nothing and
+every one of them comes back with its word sequence changed**. The repair had
+no self-check, which is what `recut_columns` has and this does not: a repair
+has to be better on the page in front of it, not on average.
+
+The obvious gate — adopt only when a letter was recovered — is wrong, and the
+measurement is what says so. A second population exists where the *encoding*
+is broken rather than decorated: `Allington2001New` page 1 is 207 PyMuPDF
+words against pdftotext's 582, because the page's spaces are control
+characters, and no Greek is recovered there either. So the gate is a letter
+recovered **or** `unmapped_share` over `SYMBOL_PAGE_UNREADABLE`, and the
+threshold sits in an empty band — sound pages top out at 0.047, broken ones
+start at 0.692.
+
+Against 0.60.0 over all 383 cached PDFs: **246 byte-identical, 137 changed**,
+median word similarity 0.935. The deciding evidence turned out not to be the
+reading order: **24 of the 137 come out with fewer wrong glyphs and not one
+with more**, because pdftotext's reading of these pages substitutes
+look-alikes — `共Received 12 April 2005兲` for parentheses in
+`10.1063_1.1979494`, `$04.00⫹0` for a plus in `Edwards2002Truncation`. The
+old behavior traded a deletion the tool could count for a substitution it
+could not. Four files gain re-cut column pages and none gains an unrepaired
+one.
+
+Three smaller things in the same release, each from one of `library`'s three
+ranked asks:
+
+- **The deletion is counted, not probed.** They asked for a heuristic to spot
+  a vanished degree sign (`18° ± 5°` extracting as `18 ± 5 ,`, which quotes
+  cleanly as a different quantity). None is needed: the run holds the
+  characters when it deletes them. `symbols:` now reports an exact count and
+  the extract carries a banner, which it never did. Pinto's reads `37
+  character(s) dropped, unidentified by either reader`.
+- **`symbol_font:`'s evidence says it is a floor.** Every route keys on a
+  non-ASCII character, so an α arriving as `a` is invisible to all of them by
+  construction. Pinto's whole line was `1 D-for-delta token(s)` over a file
+  with eleven of them.
+- **The intra-line span-reordering detector was measured and declined.** 433
+  of 250,342 multi-span lines in the cache have an x inversion and not one is
+  prose — they are subscripts, formulae and rotated margin text. It would also
+  not have caught the case that prompted it.
+
+Measured and NOT built: a fourth `symbol_font:` route on `€` standing for a
+diacritic (`Kr€oger`, `Schr€odinger`). 94 of 2,929 extracts carry `€` next to
+a letter and the precision looks near-perfect, but it is a different hazard
+from the one the banner describes — it corrupts author names, which
+`citemap.py`'s surname matching depends on — and adding a route changes what
+a `symbolsweep`-style pass would write into files already on disk. That is
+the library's call, not a side effect of this one.
+
+`EXTRACT_RULES` goes to 5. As with 4, nothing reaches the extracts already on
+disk: both halves need the PDF.
+
 ## Deliberately not doing
 
 **Packaging (PyPI, conda-forge, console entry points).** The PEP 723 headers

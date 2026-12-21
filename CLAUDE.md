@@ -1474,6 +1474,151 @@ function of the page's GEOMETRY, not of the extract's text, so it needs the
 PDF, and the mirror holds 261 of 2,929. Re-extraction is the only route and
 re-extraction is the library session's call, not this one's.
 
+## A repair that does not improve the page must not ship it
+
+The three sections above are about characters that are wrong, missing or out
+of order. This is about the *repair* for the first of them, which had no
+check on itself and was usually making things worse.
+
+`extract_pdf_text` re-reads a page with pdftotext whenever the page holds a
+control character, and **adopts pdftotext's reading of the WHOLE page**. That
+buys the Greek letters `recover_symbol_text` can map; it pays pdftotext's
+reading order, its line breaks and its hyphenation for every other word on
+the page. Nothing ever asked whether the trade was worth taking.
+
+**Measured 2026-12-21 over 864 symbol pages in 383 cached PDFs, it usually
+was not: 771 of them recover NOTHING, and not one of those comes back with
+PyMuPDF's word sequence intact.** `library` found the consequence in
+`Pinto2019Structural`, filed that morning by an ordinary `--refresh`. Page 9
+renders *"a lipid composition analogous to that of the viral envelope
+(Brügger et al., 2006) revealed a 25° tilted orientation"*; PyMuPDF reads
+that correctly, line for line. The extract shipped *"a lipid composition
+analogous €gger et al., 2006) revealed a 25 to that of the viral envelope
+(Bru tilted orientation"* — pdftotext's two lines in the wrong order, on a
+page it recovered not one character from. The same shape `library` reported
+as possible intra-line span reordering, and it is neither intra-line nor
+PyMuPDF's: it is the repair.
+
+This is `recut_columns`'s self-check one function over, and the lesson is the
+0.60.0 one restated: **a repair has to be better on the page in front of it,
+not better on average.** The re-cut refuses itself when the page's
+side-by-side rate does not come down. The symbol re-read refused itself
+never.
+
+**Two things make a re-read worth adopting, and the obvious single rule is
+wrong.** "Adopt only when a letter was recovered" is the first thing to
+reach for and it would wreck the files that need the swap most. There is a
+second population: where the *encoding* is broken rather than decorated, the
+page's spaces and letters are control characters too, PyMuPDF returns a
+fraction of the page and pdftotext returns the paper — `Allington2001New`
+page 1 is 207 words against 582 — and no Greek is recovered there either.
+`page_is_garbled` does not catch them, because once `strip_control` has
+deleted the controls what is left is all alphanumeric.
+
+So the gate is a letter recovered **or** a page PyMuPDF could not read, and
+the second half is `unmapped_share` against `SYMBOL_PAGE_UNREADABLE`.
+
+- **The threshold sits in an empty band**, which is the only kind worth
+  having. Among pages that recover nothing, the sound-encoding population
+  tops out at 0.047 and the broken-encoding population starts at 0.692.
+  Nothing at all in between. 0.25 is the middle of a gap thirteen times
+  wider than the one the column gate uses.
+- **The tempting second signal does not separate them.** The ratio of the
+  two readers' word counts looks decisive and is not: `Allington2001New`
+  page 7 is 344/295 = 1.17 and an ordinary prose page reaches 1.08. One
+  measured test in a wide gap beats two that overlap.
+- **What is NOT carried over from a page that is kept** is `left`, the
+  codepoints pdftotext could not identify. Those describe pdftotext's page,
+  and pdftotext's page is not what ships.
+
+**Measured against 0.60.0 over all 383 cached PDFs: 246 byte-identical, 137
+changed**, word similarity 0.73 to 0.999 and a median of 0.935 — local
+substitutions, not rewrites. One file moves its flags with its body
+unchanged, which is the honest direction: `Allington2001New` now declares a
+dropped character it always dropped.
+
+**The deciding evidence is not the order at all.** Of those 137, **24 come
+out with FEWER wrong glyphs and not one with more.** pdftotext's reading of
+these pages substitutes look-alikes of exactly the class `symbol_font:`
+warns about: `10.1063_1.1979494` shipped `共Received 12 April 2005兲` for
+parentheses and `Ayyagari,a兲`; `Edwards2002Truncation` shipped `$04.00⫹0`
+for a plus. The old behavior traded a deletion this tool could count for a
+substitution it could not, which is the wrong side of this file's own
+ranking — *a character that is present and lying is worse than one that is
+missing*. Reading `Edwards2002Truncation` also dropped a download watermark
+carrying an IP address out of the mirror, which nobody had asked for and
+nobody will miss.
+
+**Four files change their `columns:` verdict and all four GAIN re-cut
+pages** — `10_1093_emboj_16_18_5572` 2 → 8, `10_1016_j_str_2005_03_012`
+8 → 10, two Cell Press papers 0 → 2 — because a page the symbol path no
+longer overwrites keeps the re-cut it was given. **Not one file gains an
+unrepaired page**, which is this repo's own order judge, applied to every
+page now kept, agreeing that it was safe to keep.
+
+### The count the run already had
+
+`library`'s second ask was for a probe that could detect a *deletion* — a
+degree sign has no surviving token, so no substitution-based test can see it.
+`Pinto2019Structural` renders `18° ± 5°` and extracts `18 ± 5 ,`, which is
+grammatical, quotes cleanly, and is a different quantity.
+
+**No probe is needed, and that is the point worth keeping.** The run is
+holding the characters when it deletes them. `lost` already counted them —
+but only in the branch where pdftotext was unavailable, so a page that was
+re-read and recovered nothing dropped its characters with nothing counting
+them. Now every kept page is counted, the number travels as an integer
+beside `symbols:` rather than being parsed back out of it, and the extract
+carries a banner. A probe of the body would be a guess about a hole; the
+count is exact.
+
+The old wording, `pdftotext unavailable`, was a cause its test had not
+checked the moment a second cause existed. Three clauses now, each asserting
+only what its own branch established, and they are clauses rather than an
+`elif` — a document can have all three kinds of page, and the `elif` could
+only ever have been right while it could not.
+
+**`symbols:` carried no banner at all until 0.61.0**, which left the
+quietest hazard of the three as a front-matter line a reader scrolls past. A
+deleted character is not milder than a wrong one; it is only harder to see.
+The three banners stack, unlike the OCR pair, because they are different
+hazards with different remedies and a reader who meets one of them has been
+told a third of the truth. Both flags are now suppressed for an `ocr: true`
+extract, which `symbols:` was not: `--ocr` throws the text layer away, so a
+count of what the text layer lost describes characters no reader of that
+file could find.
+
+### A count of what three probes saw is not a count of the damage
+
+`symbol_font:`'s evidence string now ends `a floor, not a tally`.
+`Pinto2019Structural`'s whole line read `1 D-for-delta token(s)
+(DGlucopyranoside)` over a file that also writes `a` for each of eleven
+alphas, `q` for θ, `4` for Φ and `b` for β — and that one token is a
+stereochemistry `D-` at that, kept only because the file spells the sugar
+`D-glucosid` elsewhere and never `D-Glucopyranoside`.
+
+**Every route in `symbol_font_suspect` keys on a character that is not
+ordinary ASCII, so a Greek letter transliterated into a Latin one is
+invisible to all three BY CONSTRUCTION.** That is the character-class
+blindness of `page_is_garbled` arriving in the detector written to cover for
+it. The routes cannot be extended to cover it either — `a`, `q` and `4` are
+ordinary characters in ordinary words — so the honest move is not a better
+probe but a line that stops reading as an inventory.
+
+### The third ask, measured and declined
+
+`library` proposed flagging intra-line span reordering: compare PyMuPDF's
+span order against span x-coordinates within one line. Measured over 250,342
+multi-span lines in the cache, **433 lines have an x inversion and not one of
+them is prose.** They are subscripts and superscripts in axis labels (`IC
+50(µg/m l)`, `T g(K)`), chemical formulae, and rotated margin text — the
+`© 2016 Nature America, Inc. All rights reserved.` sidebar, where x is not
+reading order at all because the text runs vertically. The detector would
+fire 433 times, find nothing, and **would not have found the case that
+prompted it**, which is pdftotext's line order on a page whose PyMuPDF spans
+are in perfect order. Not built. If it is ever revisited it needs rotation
+handling before anything else.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in
