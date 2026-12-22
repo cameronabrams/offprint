@@ -2423,16 +2423,26 @@ letter and actively misleading at exactly one**, which is where the bars
 are. `library` named `¯x`/`fix`; it is the second-worst of a family, and the
 measurement is the argument:
 
-| run | occ | expands to | corpus count of the expansion |
+| run | occ | expands to | corpus count, case-sensitive |
 |---|---|---|---|
-| `¯g` | 2 | `fig` | **42,189** |
-| `¯t` | 4 | `fit` | 3,945 |
+| `¯t` | 4 | `fit` | **3,945** |
+| `¯g` | 2 | `fig` | 683 |
 | `¯x` | 28 | `fix` | 259 |
 | `¯n` | 13 | `fin` | 57 |
 
 **The more common the short word, the more confident the wrong answer**, and
 a physics paper bars exactly these letters. So the gate is run length FIRST,
 then word-ness: a one-letter run is refused whatever it expands to.
+
+**The first version of this table published `fig` at 42,189 and that was
+`Fig`.** The classifier took a `max` over the expansion and its
+`.capitalize()` form, so a lowercase run was scored against a capitalized
+word -- case-insensitivity by the back door, in the paragraph warning about
+case-insensitivity, two days after the same mistake was written up for
+`Journal of Molecular Biology` and `Tg`. Lowercase `fig` is 683. The
+argument survives, because `fit` at 3,945 carries it and 683 is still
+overwhelming against zero, but **the figure chosen to make the point was
+inflated 62x by the error the point was about.**
 
 **And the first version of that classifier got `¯Y`, `¯M`, `¯m` and `¯v`
 wrong by case folding** -- `fly` at 368 made `¯Y` look like a ligature when
