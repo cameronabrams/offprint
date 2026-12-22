@@ -2444,6 +2444,28 @@ argument survives, because `fit` at 3,945 carries it and 683 is still
 overwhelming against zero, but **the figure chosen to make the point was
 inflated 62x by the error the point was about.**
 
+**And `library` had made the SAME error, independently, in the same
+paragraph.** Their 47,371 came from their own `grep -roih` -- the `-i` was
+theirs -- so they reported a folded number as `fig` in the message
+endorsing a case-sensitive test, while this session did it by a
+`.capitalize()` fallback. Two sessions, one mistake, arrived at by
+different mechanisms, and **neither of us caught it in the other's message
+even though catching each other is the whole reason the exchange exists.**
+
+That is worth more than either correction. A peer review catches what the
+reviewer is not also doing: a shared blind spot survives two independent
+instruments the way it survives one, which is this file's oldest rule --
+agreement between two copies is not verification -- arriving where the two
+copies are two *sessions*. What broke it was neither of us reviewing the
+other, but one of us re-running a probe and reading its output.
+
+The tail of it reconciled cleanly and the rule picked the winner: their
+`Fig` 42,141 against this session's 42,189 is 48 occurrences of `Fig`
+followed immediately by a digit, which a `[A-Za-z]{2,}` tokenizer
+counts and `\bFig\b` does not. **`grep -w` is the mode the real search
+runs in, so 42,141 is the number to quote** -- the same rule that caught
+the case folding also chooses between the two tokenizations.
+
 **And the first version of that classifier got `¯Y`, `¯M`, `¯m` and `¯v`
 wrong by case folding** -- `fly` at 368 made `¯Y` look like a ligature when
 it is Y-bar in `Brunet2003Fluctuations`. Case folding can only ADD matches,
