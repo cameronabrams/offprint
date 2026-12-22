@@ -237,6 +237,53 @@ accents across a much larger part of the library — `Mu¨ller`, `Nose´`, `A˚`
 for Ångström. Those are not reported anywhere yet. Treat an unusual-looking
 name in any extract as worth checking against the page.
 
+### `operators:` — math operators that arrived as ordinary ASCII
+
+**The most dangerous of the four, because nothing about it looks wrong.** A
+second symbol-font encoding puts math operators on the character slots of
+ordinary punctuation and digits:
+
+| the paper prints | the extract says |
+|---|---|
+| `P > 0.5` | `P . 0.5` |
+| `0.7 < ρ < 0.8` | `0.7 , r , 0.8` |
+| `T = 298 K` | `T 5 298 K` |
+| `100 ± 25 nm` | `100 6 25 nm` |
+| `50 Å × 72 Å` | `50 Å 3 72 Å` |
+
+Every substituted character is a common, valid token in the position it lands
+in. `P . 0.5` reads as a finished sentence; `100 6 25 nm` reads as three
+numbers. **A comparison can be silently reversed, an uncertainty can vanish,
+and a factor of ten can read as a digit** — and the three flags above are
+blind to all of it, because each of them keys on a character that is not
+ordinary ASCII. Greek set in the same font lands on Latin letters, so ρ is `r`
+and λ is `l`.
+
+```
+operators: 3 x-for-times; 1 =-for-5; 16 <>-for-,.; a floor, not a tally
+```
+
+The line reports **evidence, not a mapping**, for the reason `symbol_font:`
+does: the same character means different things in different papers, so a
+table learned from one paper turns a real `3` into an operator in the next.
+
+Two things to know about the count. It is a **floor** — every route keys on a
+shape in prose, and operators inside tables and figure captions are invisible
+to all four, deliberately, because judging those put the false-positive rate
+at roughly eleven in twelve. And **this flag and `symbol_font:` coexist**: a
+third of the extracts carrying one carry the other, with different sentences
+damaged each way, so a `symbol_font:` line is no reason to think the operators
+were checked.
+
+Absent means NOT ASSESSED. The flag arrived in 0.67.0 and no extract written
+before it carries the line; it is not assessed for an `ocr: true` extract
+either, where a stray `5` is a misread glyph rather than a font on an ASCII
+slot.
+
+**If you need a number, an inequality or a unit out of a flagged extract, read
+it off the page** — `get_pdf.py <citekey>`. Quoting one from the text is how a
+wrong value gets into a manuscript looking entirely plausible.
+
 ### `repaired:`
 
 An extract body is normally verbatim: whatever the extractor read off the

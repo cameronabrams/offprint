@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.66.0"
+__version__ = "0.67.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -1768,6 +1768,159 @@ def detached_accent_banner(key: str, accents: str, pdf: str,
     )
 
 
+# **The fourth body-flag family, and the only one whose damage is invisible by
+# construction.** `library` found it on 2026-12-22 while reading papers. A
+# second symbol-font encoding puts math operators on ordinary ASCII slots:
+#
+#     <  ->  ,      >  ->  .      =  ->  5
+#     +-  ->  6     x  ->  3      +  ->  1
+#
+# so `P > 0.5` extracts as `P . 0.5` and `rho = 0.8` as `r 5 0.8`. Every
+# substituted character is a COMMON, VALID token in the position it lands in,
+# which is what separates this from the `1/4` family: `DGapp 1/4 2RTlnKapp`
+# looks broken on sight and sends a reader to the page, while `P . 0.5` reads
+# as a finished sentence. No probe for unusual glyphs can ever fire on it --
+# every route in `symbol_font_suspect` keys on a character that is not
+# ordinary ASCII, so all three are blind to this family BY CONSTRUCTION.
+#
+# The Greek falls the same way and is equally invisible: Symbol font maps
+# `r` to rho and `l` to lambda, so `0.7 < rho < 0.8` arrives as `0.7 , r , 0.8`
+# with nothing deleted and nothing to notice.
+OP_WORD = re.compile(r"[A-Za-z]{3,}")
+OP_NUM = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
+OP_INT = re.compile(r"(?<![\w.\-])(\d{1,4})(?![\w.])")
+OPERATOR_ROUTES = {
+    # x as 3 in scientific notation: "1.19 3 104" is 1.19 x 10^4.
+    "x-for-times": re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s+3\s+10\d+(?![\w.])"),
+    # = as 5 after a single-letter variable: "T 5 298", "k 5 0".
+    "=-for-5": re.compile(r"(?<![\w.])[A-Za-z]\s+5\s+[-\d(]"),
+    # +- as 6 between two numbers: "32.7 6 1.4 mM".
+    "+--for-6": re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s+6\s+\d+(?:\.\d+)?(?![\w.])"),
+    # the P-value form, which `library` calls nearly unambiguous and is:
+    # "P , 0.05" for P < 0.05, "P . 0.5" for P > 0.5.
+    "<>-for-,.": re.compile(r"\bP\s+[,.]\s+0?\.?\d"),
+}
+OPERATOR_PROSE = 0.6
+OPERATOR_MIN_HITS = 2
+
+
+def prose_share(body: str, i: int, j: int, half: int = 70) -> float:
+    """How much of the window around a match is words rather than bare numbers.
+
+    **This gate is the whole feature, and without it three of the four routes
+    are unusable.** Measured over the live library, `+--for-6` ungated fires
+    2,534 times in 528 files and roughly one in twelve is real: the rest are
+    extracted figure axes (`0 2 4 6 6 10 12`), table rows, and a journal's own
+    PII string letterspaced into digits. Gated at 0.6 it reads as real on every
+    sample drawn from it. Same insight as `recut_columns`'s PROSE_LINE_CHARS --
+    judge prose only, because a table is a different kind of text and counting
+    it put that gate's false-positive rate at 40%.
+    """
+    w = body[max(0, i - half):min(len(body), j + half)]
+    nw, nn = len(OP_WORD.findall(w)), len(OP_NUM.findall(w))
+    return nw / (nw + nn) if (nw + nn) else 0.0
+
+
+def axis_run(body: str, i: int, j: int, half: int = 40) -> bool:
+    """True if the match sits inside a monotone run of four or more integers.
+
+    The residue the prose gate cannot reach: an axis strip or a label row that
+    happens to sit beside a sentence, so the window is wordy enough to pass.
+    `4 6 8 10 12 4 6 8 10 x y FIG. 3` in `Ren2013Climbing` and
+    `P8 7 6 5 4 3 2 P1` in `Yarus2011Meaning` were the two that survived 0.6,
+    and both are arithmetic sequences, which no quantity in a sentence is.
+    """
+    v = [int(x) for x in OP_INT.findall(body[max(0, i - half):min(len(body), j + half)])]
+    for d in range(len(v)):
+        for step in (1, -1):
+            run = 1
+            for k in range(d + 1, len(v)):
+                if (v[k] > v[k - 1]) == (step > 0) and v[k] != v[k - 1]:
+                    run += 1
+                else:
+                    break
+            if run >= 4:
+                return True
+    return False
+
+
+def ascii_operator_suspect(body: str) -> str:
+    """Evidence that this extract writes math operators as ordinary ASCII.
+
+    Returns what was found, or "" for nothing found. A pure function of the
+    BODY -- the property `symbol_font_suspect` and `detached_accents` both
+    have, and for the same reason: an extract already on disk can be judged
+    without bytes this library mostly no longer holds, so whatever is found
+    here can be swept into the extracts a refresh will never revisit.
+
+    **Two or more gated hits, because one is a coin flip.** Measured on the
+    live library at the 0.6 gate: files with a single surviving hit are about
+    half real, files with two or more read as real on every sample drawn.
+    145 extracts clear the bar, 94 of which carry no `symbol_font:` line at
+    all and so currently declare themselves clean.
+
+    **The threshold is NOT in a measured gap, and this docstring will not
+    pretend otherwise.** `COLUMN_INTERLEAVE_RATE` and `SYMBOL_PAGE_UNREADABLE`
+    both sit in empty bands, which is what makes them defensible. Prose-ness
+    is a continuum -- text runs smoothly from pure table to pure sentence --
+    so there is no band to sit in, and 0.6 rests on a hand-checked sample
+    instead. That is weaker evidence and the number should be re-measured, not
+    trusted, by anyone who changes a route.
+    """
+    found: list[str] = []
+    total = 0
+    for name, rx in OPERATOR_ROUTES.items():
+        n = sum(1 for m in rx.finditer(body)
+                if prose_share(body, m.start(), m.end()) >= OPERATOR_PROSE
+                and not axis_run(body, m.start(), m.end()))
+        if n:
+            found.append(f"{n} {name}")
+            total += n
+    if total < OPERATOR_MIN_HITS:
+        return ""
+    # The same sentence `symbol_font:` carries, for the same reason: every
+    # route here keys on a SHAPE in prose, so an operator inside a table or a
+    # figure caption is invisible to all four and the number is a floor.
+    return "; ".join(found) + "; a floor, not a tally"
+
+
+def ascii_operator_banner(key: str, suspect: str, pdf: str, where: str) -> str:
+    """The warning above an extract whose operators arrived as ASCII.
+
+    Its own banner rather than a clause of `symbol_font_banner`, and
+    `library` asked for it that way before it was built -- the same argument
+    that gave `accents:` its own key. There the remedy is "render the
+    equation"; here the sentence is already grammatical and the thing a
+    reader needs to know is that a comparison may be REVERSED and a
+    magnitude may be WRONG, with nothing in the text to show it.
+
+    **No mapping is offered, only evidence.** This repo has refused a
+    substitution table four times now and for the same measured reason every
+    time: the same glyph means different things in different files, and in
+    `Gangupomu2010All` four different things inside one expression. A reader
+    who learns `3` is a multiplication sign here and applies it to the next
+    paper turns a real 3 into an operator.
+    """
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    return (
+        "> **Math operators in this file arrived as ordinary ASCII, and the "
+        "result still reads as English.** This paper's typesetting puts "
+        "operators on the character slots of punctuation and digits, so "
+        "`P > 0.5` becomes `P . 0.5`, `rho = 0.8` becomes `r 5 0.8`, "
+        "`100 +- 25 nm` becomes `100 6 25 nm` and `50 A x 72 A` becomes "
+        "`50 A 3 72 A`. **Nothing looks broken**, which is what makes this "
+        "worse than a garbled glyph: a comparison can be silently reversed, "
+        "an uncertainty can vanish, and a factor of ten can read as a digit. "
+        "Greek set in the same font arrives as a Latin letter, so `rho` is "
+        "`r` and `lambda` is `l`. **Do not quote a number, an inequality or "
+        "a unit from this file without reading it off the page** with "
+        f"{page}. No mapping is implied: the same character means different "
+        "things in different papers, so what is listed is evidence, not a "
+        f"substitution table. Found: {suspect}."
+    )
+
+
 def symbol_font_suspect(body: str) -> str:
     """Evidence that this extract's characters stand for other characters.
 
@@ -1991,6 +2144,30 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     accents = "" if ocr else detached_accents(body)
     if accents:
         front.append(f"accents: {accents}")
+    # THE FOURTH, and the one the other three are blind to. `symbol_font:` is
+    # a character standing for another character and can be SEEN; this is a
+    # character standing for another character that is valid ASCII in the slot
+    # it lands in, so the sentence stays grammatical and no odd-glyph route
+    # fires. A separate key rather than a fifth `symbol_font:` route for the
+    # reason `accents:` got one: that flag is a pure function of the body and
+    # 559 extracts were swept under its current definition on 2026-12-18, so
+    # widening it would leave those 559 under-reporting against everything
+    # written afterwards. A new key starts clean and has nothing to be
+    # inconsistent with.
+    #
+    # **And the two families COEXIST, which `library` established before this
+    # shipped.** `Yoo2008Does` already carries `symbol_font: 10 look-alike(s)
+    # (1/4)` while the `>`, `x`, `+` and lambda substitutions in the very same
+    # sentences go uncounted. So "has this extract been swept?" is NOT a safe
+    # skip condition for whatever sweep runs next: 53 of the 145 extracts this
+    # flag fires on already carry a `symbol_font:` line.
+    #
+    # Excluded for an OCR extract on the same grounds as the two above: in a
+    # scan a stray `5` is a misread glyph, not a font on an ASCII slot, and
+    # the banner would then assert a cause its test had not checked.
+    operators = "" if ocr else ascii_operator_suspect(body)
+    if operators:
+        front.append(f"operators: {operators}")
     # READING ORDER, and both halves are written. The repaired count is here
     # because a re-cut page's text differs from what every earlier version of
     # this tool wrote for the same bytes, and the extract is the only place
@@ -2076,6 +2253,13 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # wherever the file lands.
     if suspect:
         front += [symbol_font_banner(key, suspect, pdf, where), ""]
+    # Stacks with `symbol_font:` rather than replacing it, because the two
+    # families genuinely coexist in one file and they damage different things:
+    # there an equation that LOOKS broken, here a sentence that does not. A
+    # reader who meets only one of them has been told half the truth about the
+    # numbers in front of them.
+    if operators:
+        front += [ascii_operator_banner(key, operators, pdf, where), ""]
     # Only the UNREPAIRED count earns a banner. A re-cut page reads correctly
     # and warning about it would train the reader to ignore the line on the
     # pages where it means something -- which is the minted-key alarm's

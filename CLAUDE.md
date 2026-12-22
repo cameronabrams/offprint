@@ -2249,6 +2249,112 @@ correspondence marker in Nature's author block. It is outside
 range independently rather than taking it on trust, which is how that kind
 of boundary should be confirmed.
 
+## A substitution that lands on valid ASCII
+
+The three sections above are about characters that are missing, visibly
+wrong, or out of order. This is the fourth member of the family and the
+only one where **the damaged text is indistinguishable from correct text
+by any test on characters**. `library` found it on 2026-12-22 while
+reading papers, and filed a second member the same afternoon.
+
+A second symbol-font encoding puts math operators on the slots of
+ordinary punctuation and digits: `<`→`,`, `>`→`.`, `=`→`5`, `±`→`6`,
+`×`→`3`, `+`→`1`. So `P > 0.5` extracts as `P . 0.5` and `ρ = 0.8` as
+`r 5 0.8`. **Every substituted character is a common, valid token in the
+position it lands in**, which is exactly what separates this from the
+`¼` family: `DGapp ¼ 2RTlnKapp` looks broken on sight and sends a reader
+to the page, while `P . 0.5` reads as a finished sentence and
+`100 6 25 nm` reads as three numbers. The Greek falls the same way —
+Symbol font maps `r` to ρ and `l` to λ — so nothing is deleted and the
+existing Greek-recovery route cannot see it either.
+
+`Sheinerman1998Molecular` is the fixture that makes it concrete: the
+page prints *"a high probability of forming, **P > 0.5**, in the early
+stage of folding (defined by **0.7 < ρ < 0.8**)"* and the extract says
+*"P . 0.5 … (defined by 0.7 , r , 0.8)"*. Three substitutions in one
+sentence, and the file carried no flag of any kind.
+
+**All three existing flags are blind to this BY CONSTRUCTION**, and the
+reason is already written one section up: every route in
+`symbol_font_suspect` keys on a character that is not ordinary ASCII.
+That was recorded as a limitation about transliterated Greek; it is
+wider than that, and this is the general case.
+
+### The gate is the feature, and three of four routes are useless without it
+
+Four routes, measured over the live library. Ungated, the `±`→`6` route
+fires **2,534 times in 528 extracts and roughly one in twelve is real**:
+the rest are extracted figure axes (`0 2 4 6 6 10 12`), table rows, and
+in one file a journal's own PII string letterspaced into digits. That is
+the measurement that decides the design, and it confirms `library`'s own
+warning that `5` and `6` are far riskier to match than `,` and `.`.
+
+Every route's false positives are the **same** thing — a run of numbers
+that is not a sentence. So the gate is `prose_share`: the share of the
+window around a match that is words rather than bare numbers, floored at
+0.60. Same insight as `recut_columns`'s `PROSE_LINE_CHARS`, which put
+that gate's false-positive rate from 40% to zero by judging prose only.
+A second suppressor removes the residue the first cannot reach — a label
+strip beside a sentence, wordy enough to pass — by refusing any match
+inside a monotone run of four or more integers, because an arithmetic
+sequence is not a quantity in a sentence.
+
+**The threshold is NOT in a measured gap, and that is written into the
+docstring rather than glossed.** `COLUMN_INTERLEAVE_RATE` sits in a band
+of 0.14 to 0.25 and `SYMBOL_PAGE_UNREADABLE` in one thirteen times
+wider; both are defensible because nothing lives in between. Prose-ness
+has no such band — text runs smoothly from pure table to pure sentence —
+so 0.60 rests on a hand-checked sample and nothing stronger. It should
+be re-measured by anyone who changes a route, not inherited.
+
+Two or more gated hits are required, because one is a coin flip and two
+read as real on every sample drawn. Measured: **145 extracts flagged,
+94 of them carrying no `symbol_font:` line at all** and so currently
+declaring themselves clean.
+
+**The must-not-flag set came from `library` and it passes.** 59 extracts
+carry a correct, literal `P < 0.05`; none trips the P-value route at any
+gate, because the substituted form is a different character. The two
+known survivors of the prose gate — `Ren2013Climbing` and
+`Yarus2011Meaning` — are silent under the axis suppressor, and a test
+neuters that suppressor to prove it can fire.
+
+### Its own key, and the two families coexist
+
+`operators:` rather than a fifth `symbol_font:` route, for the reason
+`accents:` got its own key: `symbol_font_suspect` is a pure function of
+the body and 559 extracts were swept under its current definition on
+2026-12-18, so widening it would leave those 559 under-reporting against
+everything written afterwards. A new key starts clean.
+
+**`library` established the coexistence before this shipped and it
+changes how a sweep must be gated.** `Yoo2008Does` already carries
+`symbol_font: 10 look-alike(s) (¼)` while the `>`, `×`, `+` and λ
+substitutions in the very same sentences go uncounted. **51 of the 145
+extracts this flag fires on already carry a `symbol_font:` line**, so
+"has this extract been swept?" is not a safe skip condition for anything
+that runs next.
+
+**`EXTRACT_RULES` deliberately stays at 5.** Like `symbol_font:` and
+unlike `columns:`, this flag is a pure function of the BODY — it needs
+no PDF, no network and no credentials — so the 2,851 extracts a refresh
+will never revisit can be reached by a preamble sweep rather than by
+re-extraction. Bumping it would re-read every attachment under current
+rules, rewrite bodies to add a warning, and invalidate the page maps and
+stored quotes that hang off them. That is the trade `reheader.py` was
+built to avoid and the reasoning has not changed.
+
+**And the banner is itself a hazard, more sharply than the last one.**
+It quotes `P . 0.5`, `r 5 0.8` and `100 6 25 nm` to explain what to look
+for, and three of the four routes match those examples. They are
+rejected today only because the example cluster is number-dense enough
+to score 0.39–0.50 against a floor of 0.60 — **luck, not design**, and
+rewording the banner with more prose between the examples would turn it
+into evidence about itself. The guarantee that matters is the one
+`symbolsweep.py` already established: compute the verdict from
+`split_generated(raw)[1]`, never from the whole file. A test asserts
+both halves, including that the raw routes do match the banner.
+
 ## An inbox that keeps what it has finished is not a queue
 
 `zotero_inbox.py` uploaded and reported success and left the PDF in

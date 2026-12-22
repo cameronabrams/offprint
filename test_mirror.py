@@ -921,6 +921,97 @@ def main():
     check(mm.symbol_font_suspect("the e\ufb03cient di\ufb00usion coe\ufb03cient") == "",
           "but ordinary ligatures inside words are not")
 
+    print("\noperators: a symbol font on ASCII slots, which stays grammatical")
+
+    # `library`, 2026-12-22, found while reading papers. A second encoding puts
+    # math operators on ordinary ASCII: `<`->`,`, `>`->`.`, `=`->`5`, `+-`->`6`,
+    # `x`->`3`, and Symbol-font Greek onto Latin (`r` for rho, `l` for lambda).
+    # Every one is a valid token where it lands, so `P > 0.5` extracts as
+    # `P . 0.5` and reads as a finished sentence -- and every route in
+    # symbol_font_suspect keys on a NON-ASCII character, so all three are blind
+    # to this family by construction.
+    _sheiner = ("The native contacts possessing a high probability of forming, "
+                "P . 0.5, in the early stage of folding (defined by 0.7 , r , "
+                "0.8) are shown in Fig. 2A. The correlation r 5 0.2 was weak.")
+    check(mm.ascii_operator_suspect(_sheiner) != "",
+          "the Sheinerman sentence, three substitutions in one line, is flagged")
+    check("<>-for-,." in mm.ascii_operator_suspect(_sheiner),
+          f"and the P-value route is named ({mm.ascii_operator_suspect(_sheiner)})")
+
+    # **The must-NOT-flag set `library` named: 59 extracts carry a correct,
+    # literal `P < 0.05`.** None of them trips the route at any gate, because
+    # the substituted form and the real one are different characters -- which
+    # is the whole reason this route is the safe one.
+    _lit = ("Differences were significant at P < 0.05 by Student's t-test, and "
+            "the second comparison reached P < 0.001 in every replicate run.")
+    check(mm.ascii_operator_suspect(_lit) == "",
+          "a correct literal 'P < 0.05' is not flagged")
+
+    # **The dominant false positive is a figure axis or a table, and the prose
+    # gate is what removes it.** Ungated, the +- route fires 2,534 times in 528
+    # extracts and about one in twelve is real. Both halves are asserted,
+    # because a gate that only ever excludes is a gate that could return a
+    # constant.
+    _axis = "0 2 4 6 6 10 12 14 16 0 2 4 6 8 q [A -1] 0 1 2 3 S(q) w(q)"
+    check(mm.ascii_operator_suspect(_axis) == "",
+          "a figure axis tick run is not flagged, however many digits it holds")
+    _real = ("The barrier heights with respect to the initial state are "
+             "measured to be 23.63 6 0.50 kBT for the first pathway and "
+             "19.33 6 1.60 kBT for the second, which agrees with experiment.")
+    check("+--for-6" in mm.ascii_operator_suspect(_real),
+          f"while the same glyph in a real sentence IS ({mm.ascii_operator_suspect(_real)})")
+
+    # The residue the prose gate cannot reach: a label strip beside a sentence,
+    # wordy enough to pass. Both were real survivors at 0.6.
+    _ren = ("the saddle point located by the final point of the string. "
+            "4 6 8 10 12 4 6 8 10 x y FIG. 3. The five saddle points found")
+    check(mm.ascii_operator_suspect(_ren) == "",
+          "a monotone integer run beside prose is suppressed as an axis")
+    # **A guard that cannot be made to fire is indistinguishable from one that
+    # is not wired up.** Neuter the axis suppressor and the same text must trip.
+    _saved = mm.axis_run
+    try:
+        mm.axis_run = lambda *a, **k: False
+        check(mm.ascii_operator_suspect(_ren) != "",
+              "and with the suppressor neutered it fires, so the guard is wired up")
+    finally:
+        mm.axis_run = _saved
+
+    # One hit is a coin flip; two or more read as real on every sample drawn.
+    check(mm.ascii_operator_suspect(
+        "the measured value b0 of 0.45 6 0.07 agrees with the mean-field result") == "",
+          "a single gated hit is below the floor and reports nothing")
+
+    # **The banner quotes the characters it is about, which is the trap
+    # symbolsweep.py had to learn in 0.59.0 -- and here it is worse, because
+    # these patterns are ordinary ASCII and cannot be spelled around.** Three
+    # of the four routes DO match the banner's own examples.
+    _ban = mm.ascii_operator_banner("Demo2020Thing", "4 =-for-5", "zotero", "")
+    _raw_hits = sum(1 for rx in mm.OPERATOR_ROUTES.values() for _ in rx.finditer(_ban))
+    check(_raw_hits >= 3,
+          f"the banner's own examples match the raw routes ({_raw_hits} of them)")
+
+    # They are rejected only because the example cluster is number-dense enough
+    # to fail the prose gate -- 0.39 to 0.50 against a floor of 0.60. **That is
+    # luck, not design**, and rewording the banner with more prose between the
+    # examples would turn it into evidence about itself. So the guarantee that
+    # matters is structural and is asserted here rather than inferred: the flag
+    # is computed from the BODY, and split_generated is what removes the
+    # banner. A sweep that reaches for the whole file instead will inflate its
+    # count on every pass, exactly as reheader.py's second run did.
+    check(mm.ascii_operator_suspect(_ban) == "",
+          "the gates happen to reject them today, which is not something to rely on")
+    _withban = (mm.HEADER_FENCE if hasattr(mm, "HEADER_FENCE") else "---") + "\n"
+    _file = ("---\ntitle: \"Demo\"\noperators: 4 =-for-5\n---\n\n" + _ban
+             + "\n\nThe protein was crystallized and the data were collected.\n")
+    check(mm.ascii_operator_suspect(mm.split_generated(_file)[1]) == "",
+          "a file whose only hits are in its own banner is clean once split off")
+
+    check("No mapping is implied" in _ban,
+          "the banner offers evidence and refuses a substitution table")
+    check("get_pdf.py Demo2020Thing" in _ban,
+          "and names the one command that settles it")
+
     print("\nA diacritic that became a character of its own is its own flag")
     # library, 2026-12-21, asked for this as a SEPARATE flag rather than a
     # fourth symbol_font route, and the reasoning is theirs: what it damages
