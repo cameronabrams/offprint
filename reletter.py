@@ -449,8 +449,12 @@ def main() -> int:
     for key, g, sense, why in sorted(settled):
         print(f"    {key:34} {g} -> {sense:3}  {why}")
 
+    # A file that never held the glyph, and one whose only occurrences are
+    # overbars, are both "not settled" and neither is news. The named list is
+    # for a file that HAS the shape and still could not be called.
+    quiet = ("glyph not present", "no word-attached")
     unsettled = sorted(d for d in decisions
-                       if d[2] == "-" and "no word-attached" not in d[3])
+                       if d[2] == "-" and not d[3].startswith(quiet))
     if unsettled:
         print(f"\n  ! {len(unsettled)} glyph(s) present but NOT settled -- "
               f"named, because these stay unsearchable:")
