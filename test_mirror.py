@@ -4,7 +4,7 @@
 # dependencies = ["requests>=2.31", "pymupdf>=1.24"]
 # ///
 """Offline tests for mirror.py -- pure functions + a stubbed API."""
-import copy, errno, json, os, re, shutil, subprocess, sys, tempfile
+import ast, copy, errno, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -6408,6 +6408,73 @@ def main():
     scripts = sorted(HERE.glob("*.py"))
     check(len(scripts) >= 9, f"found the scripts to check ({len(scripts)})")
 
+    # Two spellings of one import, and the rule knew only one of them.
+    # `"from mirror import" in body` was a literal string test, so
+    # `import mirror as mm` -- which costs exactly the same requests at
+    # exactly the same moment -- was invisible to it. `recompose.py` shipped
+    # `dependencies = []` from 0.64.0 and this check called it correct. It
+    # ran anyway on this machine, because uv served a cached environment a
+    # sibling script had filled; `uv run --no-cache` dies at mirror's import
+    # guard, which is the bare laptop the header exists for.
+    #
+    # SEARCHING FOR ONE ACCESS PATTERN IS NOT SEARCHING FOR THE ACCESSES --
+    # the `keymap[...]` / `keymap.get(...)` lesson, arriving inside the test
+    # written to stop a dependency going missing.
+    #
+    # So it reads the import GRAPH, the way the pymupdf rule below already
+    # does. It reads it with `ast` rather than a regex, because mirror's
+    # `import requests` sits INDENTED inside a module-level `try` -- a
+    # column-0 pattern misses it, and `^\s*import requests` would instead
+    # catch a lazy import inside a function, which belongs to its caller and
+    # not to the module. Only `ast` can tell those two apart.
+    def runs_on_import(tree, want: str) -> bool:
+        """Is `want` imported by the mere act of importing this module?"""
+        def walk(nodes) -> bool:
+            for n in nodes:
+                if isinstance(n, ast.Import):
+                    if any(a.name.split(".")[0] == want for a in n.names):
+                        return True
+                elif isinstance(n, ast.ImportFrom):
+                    if (n.module or "").split(".")[0] == want:
+                        return True
+                elif isinstance(n, (ast.Try, ast.If)):
+                    blocks = [n.body, n.orelse, getattr(n, "finalbody", [])]
+                    blocks += [h.body for h in getattr(n, "handlers", [])]
+                    if any(walk(b) for b in blocks):
+                        return True
+            return False
+        return walk(tree.body)
+
+    def top_level_modules(tree) -> list[str]:
+        out = []
+        for n in tree.body:
+            if isinstance(n, ast.Import):
+                out += [a.name.split(".")[0] for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and n.module:
+                out.append(n.module.split(".")[0])
+            elif isinstance(n, (ast.Try, ast.If)):
+                for b in [n.body, n.orelse, getattr(n, "finalbody", [])] + \
+                         [h.body for h in getattr(n, "handlers", [])]:
+                    for m in b:
+                        if isinstance(m, ast.Import):
+                            out += [a.name.split(".")[0] for a in m.names]
+                        elif isinstance(m, ast.ImportFrom) and m.module:
+                            out.append(m.module.split(".")[0])
+        return out
+
+    def reaches_requests(mod: str, seen=None) -> bool:
+        seen = seen if seen is not None else set()
+        if mod in seen:
+            return False
+        seen.add(mod)
+        src_path = HERE / f"{mod}.py"
+        if not src_path.exists():
+            return False
+        tree = ast.parse(src_path.read_text(encoding="utf-8"))
+        if runs_on_import(tree, "requests"):
+            return True
+        return any(reaches_requests(m, seen) for m in top_level_modules(tree))
+
     for script in scripts:
         src = script.read_text(encoding="utf-8")
         head = re.search(r"^# /// script$(.*?)^# ///$", src, re.S | re.M)
@@ -6431,7 +6498,10 @@ def main():
         # reaches it.
         body = src[head.end():]
         wants = set()
-        if re.search(r"^\s*import requests", body, re.M) or "from mirror import" in body:
+
+        if (re.search(r"^\s*import requests", body, re.M)
+                or any(reaches_requests(m)
+                       for m in top_level_modules(ast.parse(src)))):
             wants.add(PINS["requests"])
         # Two ways a script ends up needing the PDF stack, and this got it
         # wrong three times before getting it right.
@@ -6672,12 +6742,169 @@ def main():
           "and a second pass decodes nothing, so the operation is idempotent "
           "like the other two")
 
-    stamped = rc.stamp_generated("---\ntitle: \"x\"\npages: 4\n---\n", ["3 ligature(s)"])
+    stamped = mm.stamp_repaired("---\ntitle: \"x\"\npages: 4\n---\n",
+                                ["3 ligature(s)"])
     check("repaired: 3 ligature(s)" in stamped and stamped.count("---") == 2,
           f"the front matter RECORDS that the body was repaired after "
           f"extraction, since the extract's whole standing is that it is "
           f"verbatim ({stamped!r})")
     check("pages: 4" in stamped, "and the rest of the front matter survives")
+
+    # A SECOND sweep must not write a second key. 94 of the 209 extracts
+    # respace.py changes already carry 0.64.x's line, so a private copy of
+    # this function in each sweep -- which is what shipped until 0.68.0 --
+    # would leave the front matter saying two different things under one
+    # name, with nothing to say which was the later claim.
+    # split_generated is NOT a partition: it splits on lines and joins with
+    # newlines, so the byte between the closing line and the body belongs to
+    # neither half. `generated + body` is therefore one byte short on every
+    # extract in the library, and `recompose.py` wrote exactly that from
+    # 0.64.0 -- welding the page-1 marker onto the closing sentence in 1,743
+    # live extracts, every file it touched and no file it did not.
+    CLOSE = ("*Cite as `K`; page markers below are the PDF's own pagination. "
+             "Equations and table structure do not survive extraction \u2014 "
+             "check the PDF itself before quoting either.*")
+    for label, short, raw_x in (
+            ("a blank line after the closing line", 1,
+             f"---\ntitle: \"x\"\n---\n\n# K\n\n{CLOSE}\n\n<!-- p. 1 -->\n\nbody\n"),
+            ("no blank line after it", 1,
+             f"---\ntitle: \"x\"\n---\n\n# K\n\n{CLOSE}\n<!-- p. 1 -->\n\nbody\n"),
+            ("no closing line at all, the pre-0.54.0 fallback", 0,
+             "---\ntitle: \"x\"\n---\n\n<!-- p. 1 -->\n\nbody\n")):
+        g_x, b_x = mm.split_generated(raw_x)
+        check(len(raw_x) - len(g_x + b_x) == short,
+              f"split_generated drops {short} byte(s) -- {label} "
+              f"(measured {len(raw_x) - len(g_x + b_x)}). The fallback branch "
+              f"drops NONE, which is why rewrite_extract recovers the "
+              f"separator from `raw` instead of assuming a newline")
+        check(mm.rewrite_extract(raw_x, g_x, b_x) == raw_x,
+              f"...and rewrite_extract puts it back exactly -- {label}")
+        rebuilt = mm.rewrite_extract(raw_x, g_x, b_x.replace("body", "BODY"))
+        check("<!-- p. 1 -->" not in mm.split_generated(rebuilt)[0],
+              f"...so a rewritten extract does not weld the page-1 marker "
+              f"onto the closing sentence -- {label}")
+
+    twice = mm.stamp_repaired(stamped, ["5 gap space(s)"])
+    check(twice.count("repaired:") == 1,
+          f"a second sweep MERGES into the existing repaired: line rather "
+          f"than adding a duplicate key ({twice!r})")
+    check("3 ligature(s)" in twice and "5 gap space(s)" in twice,
+          "and both sweeps' clauses survive the merge")
+    three = mm.stamp_repaired("---\nt: 1\nrepaired: a (offprint 0.64.0)\n"
+                              "repaired: b (offprint 0.65.0)\n---\n", ["c"])
+    check(three.count("repaired:") == 1 and all(x in three for x in ("a", "b", "c")),
+          f"two lines that ALREADY exist -- Fan2021Molecular and "
+          f"Lequieu2019Cpn carry one each from 0.64.0 and 0.65.0 -- are "
+          f"COLLAPSED into one, not grown to three ({three!r})")
+    check(twice.count(f"(offprint {mm.__version__})") == 2,
+          "each clause carries its own version, because two sweeps are two "
+          "sets of rules and the line exists to say which produced the file")
+    check(three.count("(offprint 0.64.0)") == 1
+          and three.count("(offprint 0.65.0)") == 1,
+          "and a collapse keeps the OLD versions verbatim rather than "
+          "restamping them under this release")
+
+    print("\nrespace.py: two of three classes, and the third left alone")
+    import respace as rs
+
+    NB, TH, NN = "\u00a0", "\u2009", "\u202f"
+    EN, EM, HA = "\u2002", "\u2003", "\u200a"
+    ZWSP, ZWJ, BOM, SHY = "\u200b", "\u200d", "\ufeff", "\u00ad"
+
+    gaps = f"a{NB}b{TH}c{NN}d{EN}e{EM}f{HA}g"
+    out, ed = rs.respace_body(gaps)
+    check(out == "a b c d e f g" and len(ed) == 6,
+          f"all six gap-renderers collapse to one ASCII space each ({out!r})")
+    out, ed = rs.respace_body(f"creat{ZWSP}iveco{ZWJ}mmons{BOM}.org")
+    check(out == "creativecommons.org" and len(ed) == 3,
+          f"all three zero-width characters are deleted ({out!r})")
+
+    # The whole point of the decision, and the one thing that must not move.
+    shy = f"X{SHY}ray and un{SHY}certain and so{SHY}called"
+    out, ed = rs.respace_body(shy)
+    check(out == shy and not ed,
+          "SOFT HYPHEN is untouched: it renders as a hyphen at a line break "
+          "and as nothing elsewhere, so deleting it writes `Xray` into the "
+          "artifact that outlives the PDF")
+    r = rs.repair("---\nt: 1\n---\n\n" + shy)
+    check(not r["edits"] and r["left"][SHY] == 3,
+          f"a file whose only space-like character is SHY is ALREADY CLEAN, "
+          f"and its soft hyphens are reported as left behind ({dict(r['left'])})")
+
+    # The finding that started it: `grep -F 'et al'` missing 24 papers whole.
+    out, _ = rs.respace_body(f"Xiao et{TH}al. 2020")
+    check("et al" in out, f"`et<THIN>al` becomes findable ({out!r})")
+
+    # One for one, NOT a whitespace-run collapse. That is a larger change and
+    # was not approved; the phrase search across these still fails, which the
+    # run counts rather than quietly fixing.
+    out, _ = rs.respace_body(f"Polycarbonate:{NB} Liquid")
+    check(out == "Polycarbonate:  Liquid",
+          f"a gap-renderer beside a space makes a DOUBLE space, because this "
+          f"is one-for-one and not a run collapse ({out!r})")
+    check(rs.double_space_sites(f"Polycarbonate:{NB} Liquid") == 1
+          and rs.double_space_sites(f"a{NB}b") == 0,
+          "and those sites are counted, so the residue is named rather than "
+          "left for someone to rediscover")
+
+    raw = f"---\ntitle: \"Poly:{NB} Liquid\"\n---\n\nthe{NB}body\n"
+    r = rs.repair(raw)
+    check("the body" in r["new_body"] and NB not in r["new_body"]
+          and NB in r["generated"],
+          f"the BODY only: the preamble's NBSP comes from Zotero metadata and "
+          f"would be rewritten by the next re-extraction ({r['new_body']!r})")
+
+    twice = rs.repair("---\nt: 1\n---\n\n" + r["new_body"])
+    check(not twice["edits"],
+          "a second pass finds nothing, so the operation is idempotent -- "
+          "which 0.64.0 was not, in four places only a second dry run showed")
+
+    # GUARDS THAT CAN FIRE. A guard that has never fired and cannot be made to
+    # is indistinguishable from one that is not wired up.
+    r = rs.repair("---\nt: 1\n---\n\nthe value is 5 \u20ac" + ZWSP + "ugger here")
+    check(r["refused"].startswith("accents:") and not r["edits"],
+          f"the FLAG guard fires for real: deleting a zero-width character "
+          f"closes a gap, and `detached_accents` keys on exactly that "
+          f"adjacency -- so the repair would have hidden a flag it created "
+          f"({r['refused']!r})")
+
+    saved = dict(rs.ZERO_WIDTH)
+    try:
+        rs.ZERO_WIDTH["x"] = "NOT A SPACE AT ALL"
+        r = rs.repair("---\nt: 1\n---\n\nan extract fixing a broken thing\n")
+        check(r["refused"].startswith("finding.normalize()"),
+              f"the QUOTE guard fires when the table reaches a character the "
+              f"normalizer does not fold, which is the edit that would "
+              f"silently break a stored quote ({r['refused']!r})")
+    finally:
+        rs.ZERO_WIDTH.clear()
+        rs.ZERO_WIDTH.update(saved)
+
+    saved_fn = rs.respace_body
+    try:
+        rs.respace_body = lambda b: (b.replace(NB, "\u2010"), [(0, NB, "-")]) \
+            if NB in b else (b, [])
+        r = rs.repair(f"---\nt: 1\n---\n\na{NB}b\n")
+        check(r["refused"].startswith("would mint U+2010"),
+              f"the MINTED guard fires: nothing but U+0020 may be put into "
+              f"the mirror, and what a pass CREATES is invisible in what it "
+              f"leaves behind ({r['refused']!r})")
+        rs.respace_body = lambda b: (b, [(0, NB, " ")])
+        r = rs.repair(f"---\nt: 1\n---\n\na{NB}b\n")
+        check(r["refused"].startswith("a second pass"),
+              f"and the IDEMPOTENCE guard fires when the result still has "
+              f"work in it ({r['refused']!r})")
+    finally:
+        rs.respace_body = saved_fn
+
+    check(not (set(rs.GAP) & set(rs.ZERO_WIDTH))
+          and not (set(rs.GAP) | set(rs.ZERO_WIDTH)) & set(rs.UNTOUCHED),
+          "the three classes are disjoint, so no character is both repaired "
+          "and reported as left alone")
+    check(SHY in rs.UNTOUCHED and "\u2029" in rs.UNTOUCHED,
+          "SOFT HYPHEN and PARAGRAPH SEPARATOR are named in UNTOUCHED -- the "
+          "second was outside the Zs sweep the category was measured with, "
+          "which is why that count was a floor")
 
     print("\nthe version is written down once, and the mirror records it")
     check(re.fullmatch(r"\d+\.\d+\.\d+", mm.__version__) is not None,

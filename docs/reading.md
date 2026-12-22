@@ -288,10 +288,15 @@ wrong value gets into a manuscript looking entirely plausible.
 
 An extract body is normally verbatim: whatever the extractor read off the
 PDF, unchanged. **A `repaired:` line in the front matter means that is no
-longer strictly true** — `recompose.py` has rewritten characters in the body
-after extraction, and the line says which kinds and how many.
+longer strictly true** — a sweep has rewritten characters in the body after
+extraction, and the line says which kinds, how many, and which version of
+the tool did it.
 
-Two repairs exist, both deterministic and neither a guess:
+There is **one `repaired:` line however many sweeps have run**: a later one
+appends its clause to the existing line rather than adding a second key.
+
+Repairs exist in two scripts, all deterministic and none a guess.
+`recompose.py` writes the first three:
 
 - **ligature** — `reﬁned` written back as `refined`, so the word answers a
   plain search. The single characters U+FB00–FB04 only; a run of four or
@@ -307,6 +312,25 @@ neighbouring letter and no rule decides — `Kra¨usslich`, `Doman´ski` — the
 **whole file** is refused and keeps its broken spellings, so a file is never
 part-repaired. An extract with `ocr: true` gets ligature repair but never
 accent repair: a stray diacritic in a scan is a misread glyph.
+
+`respace.py` writes the other two:
+
+- **gap space** — a NO-BREAK, THIN, NARROW NO-BREAK, EN, EM or HAIR space
+  written back as an ordinary ASCII space. Each becomes exactly one space;
+  this is not a whitespace-run collapse, so a gap space that already sat
+  beside a real space becomes two spaces and a phrase search across it still
+  fails.
+- **zero-width** — a ZERO WIDTH SPACE, ZERO WIDTH JOINER or BYTE ORDER MARK
+  deleted. These render as nothing, so deleting them reproduces the printed
+  page; they are overwhelmingly inside broken URLs.
+
+**SOFT HYPHEN is never touched**, in any file. It renders as a hyphen at a
+line break and as nothing elsewhere, and nothing downstream can tell those
+apart: `un<SHY>certain` wants the character deleted and `X<SHY>ray` wants it
+turned into a hyphen, and `Trabuco2008Flexible` writes `X<SHY>ray` eight
+times without ever spelling either `X-ray` or `Xray`. So 110 extracts keep
+their soft hyphens, 56 of them among the files `respace.py` otherwise
+repaired — those are improved and still broken, and the run names them.
 
 `chars:` still records what the extraction read, so on a repaired extract it
 will differ slightly from the body's length. That is deliberate.
@@ -326,6 +350,28 @@ completeness: `influence` 51%, `significant` 54%, `confirmed` 54%,
 `ffl` has to search both forms.** `pressure profile` finds 11 extracts,
 `pressure proﬁle` finds 21, and either form finds 29. Nothing in the
 11-hit result says it is 38% of the answer.
+
+### Searching extracts: a space that is not a space
+
+The same failure with a different character. `grep -F 'et al'` matches 2,515
+extracts; **37 write it with a non-ASCII space, and in 24 of those every
+occurrence uses the odd character**, so the paper is invisible to the search
+rather than undercounted. `Xiao2020Hiv`, `Ward2017Hiv` and `Wrobel2020Sars`
+are among them.
+
+`respace.py` repairs two of the three kinds. What a search still has to
+allow for afterwards:
+
+- **SOFT HYPHEN**, 8,817 occurrences in 110 extracts, deliberately untouched.
+  `charac<SHY>teristics` does not answer `grep characteristics`.
+- **The gap this does not close.** 5,233 of the repaired gap spaces already
+  sat beside an ASCII space, so they are now a double space. `grep
+  'Polycarbonate: Liquid'` still misses `Polycarbonate:  Liquid`.
+- **Four space-like characters outside the approved set**: PUNCTUATION SPACE
+  (`Xu2021Conformational`, `Steele2007Prion`), SIX-PER-EM SPACE
+  (`Xu2021Conformational`), IDEOGRAPHIC SPACE (`Laurencin1996Tissue`,
+  `Vacatello1980Computer`) and PARAGRAPH SEPARATOR (`Dahirel2011Coordinate`,
+  7,293 of them).
 
 ## What a paper cites
 

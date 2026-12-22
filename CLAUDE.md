@@ -202,7 +202,7 @@ left to connect the two.
 `get_pdf.py`, `refs.py`,
 `finding.py`, `pdbrefs.py`, `pdbxref.py`, `doixref.py`, `citemap.py`,
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
-`zotero_push.py`, `zotero_delete.py`, `recompose.py` and
+`zotero_push.py`, `zotero_delete.py`, `recompose.py`, `respace.py` and
 `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
 **`reheader.py` existed for one afternoon and is deliberately gone.** It swept
 the 2,857 extracts whose generated preamble had frozen under a retired
@@ -2193,8 +2193,118 @@ than in the character set, and a rule confident enough to repair
 of two letters or fewer are where every wrong answer sits, and are the
 bucket to refuse by name rather than resolve.
 
-Nothing is built and nothing is swept: a body rewrite is Cameron's call,
-the way `recompose.py` was.
+### What shipped: `respace.py`, 0.68.0
+
+**Cameron took classes 1 and 2 and refused class 3**, relayed through
+`library` on 2026-12-22 with the SHY split put to him as the second option.
+So the six gap-renderers collapse to an ASCII space, the three zero-width
+characters are deleted, and **not one of the 8,817 soft hyphens is
+touched** — not even the 161 the files themselves corroborate as deletions.
+Measured over the live mirror: **209 extracts, 32,994 edits, 0 refused.**
+
+Four things in it are worth keeping.
+
+**The safety argument for class 2 is the mechanism, not the sample.** A
+zero-width character has exactly one rendering — nothing — so deleting it
+reproduces the printed page by definition, which is precisely what SHY does
+not do. Checked anyway against the file's own evidence, the way the `D-Glu`
+exclusion is: of 11,759 ZWSP occurrences only 120 sit between two letters,
+and **0 of those weld two words the file spells separately.** The rest are
+broken URLs — `pubs.<ZWSP>acs.<ZWSP>org/<ZWSP>jpc`.
+
+**No stored quote can break, and `--replay` is therefore not the check.**
+`library` asked for the quotes to be transformed and checked, as the 12-21
+run had cost four of them. There is nothing to transform:
+`finding.normalize` already folds every character here — NFKC for the six
+gaps, the `Cf` filter for the three zero-width ones — so
+`normalize(old) == normalize(new)` on all 209, which the sweep verifies per
+file rather than asserting. 0 of 379 stored quotes hold one of these
+characters at all. **The sharper half is that a clean replay afterwards is
+not evidence**: the instrument is blind to the whole category by
+construction, so it could not have reported damage if there were any. The
+verification is a body diff against a snapshot.
+
+**One for one, not a run collapse, and the residue is counted.** 5,233 of
+the 20,926 gap-renderers already sat beside an ASCII space and become a
+double space, so a phrase search across them still fails — 1,765 of them in
+`Trabuco2008Flexible` alone. That is never WORSE than before, since the same
+search fails today, so it is an improvement that stops short rather than a
+regression. Collapsing a whitespace run was not approved and is not done.
+
+**It repairs a locator the mirror had wrong, which nobody predicted.** The
+end-to-end replay over 381 records moved exactly one line, and it moved the
+right way: `Garau2003Dual` had a derived offset of **+4 with three
+consistent votes**, from the ACS download watermark
+`article-pdf/<ZWSP>5/<ZWSP>13/<ZWSP>2227/` — the zero-width spaces had
+chopped the URL into standalone-looking page numbers. Deleting them welds
+the URL back and the false derivation vanishes; substituting any other
+non-digit character keeps it, and deleting the watermark lines whole gives
+the same answer, so the attribution is measured rather than argued.
+
+**A page stamp is stamped on EVERY page, so it votes on every page.**
+`derive_offset`'s method is "the same offset across pages", and a watermark
+is consistent across pages by construction — which makes it the one kind of
+false signal a majority-of-pages rule cannot discount. It is also why `+4`
+looked trustworthy enough to report. Worth a look at the other watermarked
+extracts; not looked at here.
+
+### `split_generated` is not a partition, and a sweep that assumed it was damaged 1,743 extracts
+
+Found while verifying `respace.py`'s own output byte for byte against a
+pre-run snapshot — which is the check this file already prescribes, doing
+exactly what it is for, on a defect that was not this release's.
+
+`split_generated` splits on lines and joins with newlines, so the byte
+between the closing line and the body belongs to neither half:
+**`generated + body` is one byte short on every one of the 2,948 extracts.**
+`recompose.py` wrote `stamp(generated) + new_body` from 0.64.0, so every
+file it touched came out with the page-1 marker welded onto the end of the
+closing sentence — `...before quoting either.*<!-- p. 1 -->`. The marker
+then falls on the GENERATED side of the next split, so the body that
+`citemap.extract_sha` hashes is missing the marker the extractor wrote.
+
+**1,743 live extracts carry it, which is every extract with a `repaired:`
+line and no extract without one** — the correlation is exact in both
+directions, so the attribution needs no argument.
+
+**It survived a careful verification because that verification counted the
+characters the sweep was ABOUT.** `library` diffed against a snapshot and
+reported 1,730 bodies changed, none shrank, ligatures 166,049 → 4,427,
+spacing marks 12,691 → 2,719. Every one of those numbers is true and not one
+of them can see a boundary move. That is 0.64.0's residue audit again, one
+layer out: **an audit that is exhaustive in one dimension reads as
+conclusive in all of them**, and the dimension nobody measured was the one
+the write path touched for free.
+
+The repair is `mirror.rewrite_extract`, used by both sweeps, and it recovers
+the separator FROM `raw` rather than assuming a newline — `split_generated`
+has a fallback branch that loses nothing, and a reassembler that guessed
+would corrupt exactly the files that branch exists for. A test asserts the
+shortfall is 1, 1 and 0 across the three branches and that the round trip is
+exact in all three.
+
+**The 1,743 are still welded and nothing here fixes them.** `respace.py`
+preserves whatever separator it finds, so it neither adds the weld nor
+removes it. Un-welding is a fourth sweep over the mirror and is the library
+session's to run, not this one's.
+
+### A dependency rule that knew one spelling of the import
+
+`recompose.py` shipped `dependencies = []` while importing `mirror`, which
+imports `requests` at module level. The header check passed because it
+tested `"from mirror import" in body` as a literal string and
+`import mirror as mm` is the other spelling of the same cost. It ran anyway
+on this machine, because `uv` served a cached environment a sibling script
+had filled; `uv run --no-cache` dies at mirror's import guard, which is the
+bare laptop the inline header exists for.
+
+**Searching for one access pattern is not searching for the accesses** —
+the `keymap[...]` / `keymap.get(...)` lesson, arriving inside the test
+written to stop a dependency going missing. It reads the import graph now,
+with `ast` rather than a regex, because mirror's `import requests` is
+INDENTED inside a module-level `try`: a column-0 pattern misses it and
+`^\s*import requests` would instead catch a lazy import inside a function,
+which belongs to its caller. Only the AST tells those apart.
 
 ## A guard that fires on emptiness cannot see a sliver
 

@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.67.0"
+__version__ = "0.68.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -2294,6 +2294,81 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
 # direction ever emitted -- the oldest surviving extract in Cameron's library,
 # `Piepenbrink2009Methods-2`, still carries the 2025 wording and CRLF endings.
 CITE_LINE_PREFIXES = ("*Cite as ", "*Extracted text. Cite as ")
+
+
+def rewrite_extract(raw: str, generated: str, body: str) -> str:
+    """Put an extract back together after a sweep has changed either half.
+
+    **`split_generated` is not a partition, and `generated + body` is one byte
+    short on every extract in the library.** It splits on lines and joins with
+    newlines, so the separator between the closing line and the body belongs
+    to neither half and is dropped. Measured over the live mirror, that
+    shortfall is exactly one byte on all 2,948.
+
+    `recompose.py` wrote `stamp(generated) + new_body` from 0.64.0 and the
+    missing newline welded the page-1 marker onto the end of the closing
+    sentence -- `...before quoting either.*<!-- p. 1 -->` -- in **1,743 live
+    extracts**, which is every file it touched and no file it did not. The
+    marker then falls on the generated side of the next split, so the body it
+    produces is missing the marker the extractor put there.
+
+    It survived a careful verification because that verification counted the
+    characters the sweep was ABOUT: 1,730 bodies changed, none shrank,
+    ligatures 166,049 to 4,427. None of those numbers can see a boundary move.
+    Same shape as 0.64.0's residue audit, which accounted for 100% of the
+    remaining ligatures while the damage sat in what the pass had ADDED --
+    **an audit that is exhaustive in one dimension reads as conclusive in all
+    of them.**
+
+    The separator is recovered from `raw` rather than assumed to be a newline,
+    because `split_generated` has a fallback branch that loses nothing, and a
+    reassembler that guesses would corrupt exactly the files that branch is
+    for. Nothing here is allowed to re-derive what the original already says.
+    """
+    old_generated, old_body = split_generated(raw)
+    cut = len(raw) - len(old_body) if old_body else len(raw)
+    return generated + raw[len(old_generated):cut] + body
+
+
+def stamp_repaired(generated: str, did: list[str]) -> str:
+    """Record in the front matter that the body was repaired after extraction.
+
+    A body that no longer matches what the extractor produced has to say so:
+    the extract's entire standing is that it is verbatim, and nothing else in
+    the file would tell a reader otherwise.
+
+    **It MERGES into an existing `repaired:` line rather than adding a second
+    one**, and that is why this lives here instead of in the sweep that needs
+    it. `recompose.py` owned a private copy, which was right while it was the
+    only script that rewrote a body. `respace.py` is the second, and 94 of the
+    209 extracts it changes already carry 0.64.x's line -- so the private copy
+    would have written a duplicate key into every one of them, leaving the
+    front matter saying two different things under one name and a reader no
+    way to tell which was the later claim.
+
+    Each sweep's clause carries its own version, because the point of the line
+    is that a reader can tell which rules produced the file in front of them,
+    and two sweeps are two sets of rules.
+    """
+    clause = f"{', '.join(did)} (offprint {__version__})"
+    lines = generated.splitlines(keepends=True)
+    at = [n for n, ln in enumerate(lines) if ln.startswith("repaired:")]
+    if at:
+        # Collapsed rather than appended to, because two already exist:
+        # `Fan2021Molecular` and `Lequieu2019Cpn` carry a 0.64.0 line and a
+        # 0.65.0 line, from the two sweeps that each owned a private copy of
+        # this function. One key, one line, however many sweeps.
+        clauses = [lines[n][len("repaired:"):].strip() for n in at] + [clause]
+        out = [ln for n, ln in enumerate(lines) if n not in set(at[1:])]
+        out[at[0]] = "repaired: " + "; ".join(clauses) + "\n"
+        return "".join(out)
+    out, done = [], False
+    for n, ln in enumerate(lines):
+        if not done and n and ln.strip() == "---":
+            out.append(f"repaired: {clause}\n")
+            done = True
+        out.append(ln)
+    return "".join(out) if done else generated
 
 
 def split_generated(raw: str) -> tuple[str, str]:

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = []
+# dependencies = ["requests>=2.31"]   # transitive: mirror imports it for DEFAULT_OUT
 # ///
 """
 recompose.py -- make the mirror's extracts findable by a plain grep.
@@ -362,24 +362,6 @@ def repair(raw: str) -> dict:
     return res
 
 
-def stamp_generated(generated: str, did: list) -> str:
-    """Record in the front matter that the body was repaired after extraction.
-
-    A body that no longer matches what the extractor produced has to say so:
-    the extract's entire standing is that it is verbatim, and nothing else in
-    the file would tell a reader otherwise.
-    """
-    line = f"repaired: {', '.join(did)} (offprint {mm.__version__})"
-    lines = generated.splitlines(keepends=True)
-    out, done = [], False
-    for n, ln in enumerate(lines):
-        if not done and n and ln.strip() == "---":
-            out.append(line + "\n")
-            done = True
-        out.append(ln)
-    return "".join(out) if done else generated
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -447,8 +429,9 @@ def main() -> int:
         for off, before, after in r["greek"]:
             manifest.append((p.stem, "greek", base + off, before, after))
         if args.write:
-            p.write_text(stamp_generated(r["generated"], did) + r["new_body"],
-                         encoding="utf-8")
+            p.write_text(mm.rewrite_extract(
+                raw, mm.stamp_repaired(r["generated"], did), r["new_body"]),
+                encoding="utf-8")
 
     for k, did in changed:
         print(f"  {k}: {', '.join(did)}")
