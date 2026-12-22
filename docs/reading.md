@@ -308,7 +308,7 @@ Repairs exist in two scripts, all deterministic and none a guess.
   written back as `10 μm`, which had been printing as `10 m`.
 
 Nothing is substituted on a guess. Where the mark could belong to either
-neighbouring letter and no rule decides — `Kra¨usslich`, `Doman´ski` — the
+neighboring letter and no rule decides — `Kra¨usslich`, `Doman´ski` — the
 **whole file** is refused and keeps its broken spellings, so a file is never
 part-repaired. An extract with `ocr: true` gets ligature repair but never
 accent repair: a stray diacritic in a scan is a misread glyph.

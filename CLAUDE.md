@@ -204,6 +204,10 @@ left to connect the two.
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
 `zotero_push.py`, `zotero_delete.py`, `recompose.py`, `respace.py` and
 `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
+**`unweld.py` is a migration and is meant to be deleted once it has run**,
+the way `reheader.py` and `symbolsweep.py` were: it repairs the 1,743
+extracts the section below describes, and the cause is fixed in
+`rewrite_extract`, so nothing can weld a marker again.
 **`reheader.py` existed for one afternoon and is deliberately gone.** It swept
 the 2,857 extracts whose generated preamble had frozen under a retired
 backend's name, on 2026-12-01, and was deleted the same day under its own
@@ -2120,7 +2124,7 @@ already-accented letter is **named as stranded**, because the bucket it
 was falling into — "composes on neither side" — means *nothing to do*, and
 four marks were sitting in it that had something to do. The first version
 of that detector flagged 272 marks in 60 files by testing "adjacent to a
-letter", which catches every `37˚C`; the test is that the neighbour
+letter", which catches every `37˚C`; the test is that the neighbor
 already carries a diacritic.
 
 Until the sweep is actually run, and permanently for the 123 refused, this
@@ -2283,10 +2287,37 @@ would corrupt exactly the files that branch exists for. A test asserts the
 shortfall is 1, 1 and 0 across the three branches and that the round trip is
 exact in all three.
 
-**The 1,743 are still welded and nothing here fixes them.** `respace.py`
-preserves whatever separator it finds, so it neither adds the weld nor
-removes it. Un-welding is a fourth sweep over the mirror and is the library
-session's to run, not this one's.
+**`unweld.py`, 0.69.0, is the repair**, approved by Cameron the same day
+through `library`. It inserts ONE newline before the marker and does nothing
+else -- not a re-extraction, not a re-stamp, not a reflow -- and the result
+is byte for byte the shape the other 1,203 extracts already have.
+
+**Three counts, because they are three different things**, and `library`
+asked for them apart after the 12-21 run reported md5 changes as body
+changes and overstated itself by 2x: **1,743 files touched, 1,743 bodies
+changed** (`extract_sha` moves for every one), **0 paper texts changed**.
+The last is the guarantee, and it is checked per file by splitting on the
+marker rather than by the offset arithmetic that made the edit -- a second
+instrument, because reconciling against the same one proves only that it is
+consistent.
+
+Verified over a snapshot by two probes that share no assumptions: splitting
+on the marker, and stripping every whitespace character and comparing the
+rest. **0 and 0.** Nothing shrank, nothing grew by more than its one byte,
+and afterwards `^<!-- p. 1 -->` matches all 2,946 extracts that carry a
+marker. `--replay` is byte-identical, and is NOT the check: it reads the raw
+file and its normalizer collapses whitespace, so a marker crossing a newline
+is invisible to it twice over.
+
+**It costs zero newly stale page maps, and that is structural rather than
+lucky.** 79 `source: extract` citations files sit over a welded extract and
+**all 79 were already stale**, because welded is exactly the set
+`recompose.py` touched and `recompose.py` moved those bodies. The 223 fresh
+ones all sit over intact extracts this sweep cannot reach.
+
+**No `repaired:` clause.** That line means the body no longer matches what
+the extractor produced; this sweep makes it match again, so a clause would
+say the opposite of what happened. The manifest is the record.
 
 ### A dependency rule that knew one spelling of the import
 
