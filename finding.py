@@ -22,6 +22,9 @@ six months later. Records live in `<out>/findings/<citekey>.md`.
     uv run --script finding.py --key Jo2007Automated --retract 1 \
         --note "superseded: the sentence is conditional, see record 4"
 
+    uv run --script finding.py --key Jo2007Automated --note-on 1 --by cfa \
+        --text "the PDB code printed in the paper is a typo; the real entry is 6ONH"
+
     uv run --script finding.py --replay            # re-check every record, write nothing
 
 **A record locates a passage; it never substitutes for one.** The moment one is
@@ -34,6 +37,11 @@ file header says this to whoever opens it.
 pointing at it; the original stays. That is what makes retraction latency visible
 rather than tidied away, and a checked record is likewise appended rather than
 edited in, so it carries who checked and when.
+
+**There are three append verbs and they mean different things.** CHECKED says a
+person re-verified the record against the PDF; RETRACTED withdraws it; NOTE
+records information that arrived later and does neither. Only the first two
+settle anything, and `--replay` treats a NOTE as changing no verdict.
 
 **The quote is verified before the record is written.** It must actually appear in
 `text/<citekey>.md` under the marker page claimed for it, after Unicode and
@@ -85,11 +93,11 @@ appended as RETRACTED records, never edited in.*
 class Record(NamedTuple):
     """One block of a findings file, as `render_finding` writes it."""
     ordinal: int
-    kind: str                 # FINDING | CHECKED | RETRACTED
+    kind: str                 # FINDING | CHECKED | RETRACTED | NOTE
     date: str
-    by: str = ""              # CHECKED / RETRACTED: who
-    ref: int = 0              # CHECKED / RETRACTED: the ordinal it is about
-    note: str = ""            # CHECKED / RETRACTED: the note
+    by: str = ""              # CHECKED / RETRACTED / NOTE: who
+    ref: int = 0              # CHECKED / RETRACTED / NOTE: the ordinal it is about
+    note: str = ""            # CHECKED / RETRACTED: the note; NOTE: the prose body
     question: str = ""
     asked_by: str = ""
     locator: str = ""
@@ -97,7 +105,7 @@ class Record(NamedTuple):
     used_for: str = ""
 
 
-HEAD = re.compile(r"^## (\d+) \u00b7 (FINDING|CHECKED|RETRACTED) \u00b7 "
+HEAD = re.compile(r"^## (\d+) \u00b7 (FINDING|CHECKED|RETRACTED|NOTE) \u00b7 "
                   r"(\d{4}-\d\d-\d\d)(?: \u00b7 (.*))?$")
 FIELD = re.compile(r"^(question|asked-by|locator|used-for): {2,}(.*)$")
 REF = re.compile(r"^re: (\d+)(?: \u2014 (.*))?$")
@@ -129,6 +137,36 @@ def render_finding(ordinal: int, date: str, question: str, asked_by: str,
     return "\n".join(lines) + "\n"
 
 
+def render_note(ordinal: int, date: str, ref: int, by: str, text: str) -> str:
+    """The one place a NOTE record's text is built; `parse_findings` is its inverse.
+
+    **A NOTE is the verb for information that arrives later and is neither a
+    verification nor a withdrawal.** `library` filed the gap on 2026-12-22 with
+    two real records: a PDB accession printed in a paper turned out to be a
+    typo, and a figure was read off at 450 dpi. Nothing was re-verified, so
+    CHECKED is false; nothing was withdrawn, so RETRACTED is false. Both
+    sessions did the only thing left and appended prose, and the parser then
+    refused the file -- so `--replay`, which this repo tells its reader to use
+    as a go/no-go, went permanently red for a reason unrelated to its purpose.
+    **A check that is always failing is a check nobody reads.**
+
+    The body is a `re: N` line and then free prose, because a resolution does
+    not fit on one line and the two records that prompted this both run to
+    four. That is the one shape difference from CHECKED and RETRACTED, whose
+    single-line bodies stay strict.
+
+    **A NOTE changes no verdict, and that is the property to keep.** It does
+    not mark a finding checked, it does not retract it, and `--replay` counts
+    it without letting it settle anything. The whole reason the two kinds that
+    DO settle something are narrow is that a reader can trust what they mean;
+    a third verb that quietly joined them would spend that.
+    """
+    who = f" \u00b7 {by}" if by else ""
+    lines = [f"## {ordinal} \u00b7 NOTE \u00b7 {date}{who}", f"re: {ref}", ""]
+    lines += text.strip().splitlines()
+    return "\n".join(lines) + "\n"
+
+
 def parse_findings(body: str) -> tuple[list[Record], list[str]]:
     """`(records, complaints)` for one findings file.
 
@@ -151,6 +189,18 @@ def parse_findings(body: str) -> tuple[list[Record], list[str]]:
         rest = block.splitlines()[1:]
         while rest and not rest[-1].strip():
             rest.pop()
+        if kind == "NOTE":
+            ref = REF.match(rest[0]) if rest else None
+            if not ref:
+                bad.append(f"#{ordinal} NOTE: body does not begin with a 're: N' line")
+                continue
+            prose = "\n".join(rest[1:]).strip("\n")
+            if not prose.strip():
+                bad.append(f"#{ordinal} NOTE: re: {ref.group(1)} with no prose under it")
+                continue
+            recs.append(Record(ordinal, kind, date, by=by,
+                               ref=int(ref.group(1)), note=prose))
+            continue
         if kind != "FINDING":
             ref = REF.match(rest[0]) if rest else None
             if not ref or len(rest) != 1:
@@ -788,7 +838,9 @@ def replay(out: Path, only: str | None, show_all: bool) -> int:
     every run, which is the shape 0.49.0 shipped to remove from the minted-key
     alarm and which this reintroduced one day later. Live and retracted are
     counted apart, live rows print first, and only a LIVE disagreement or a block
-    the reader could not read sets the exit status.
+    the reader could not read sets the exit status -- and since 0.66.0 those two
+    set DIFFERENT ones, because a disagreement is a claim about a paper and an
+    unreadable block is a claim about a file.
 
     Quote drift deliberately does not set it. Every record written before 0.50.0
     may carry a folded character, so a corpus-wide standing condition would pin
@@ -809,7 +861,8 @@ def replay(out: Path, only: str | None, show_all: bool) -> int:
 
     rows: list[tuple[int, str, str, str]] = []
     n = dict(records=0, disagree=0, dead_disagree=0, quote=0, dead_quote=0,
-             gains=0, support=0, blind=0, same=0, unreadable=0, retracted=0)
+             gains=0, support=0, blind=0, same=0, unreadable=0, retracted=0,
+             notes=0)
 
     def row(kind: str, key: str, ordinal: str, detail: str, mark: str) -> None:
         # Live rows sort first. A reader who has to scroll past seven repaired
@@ -825,6 +878,10 @@ def replay(out: Path, only: str | None, show_all: bool) -> int:
             row("UNREADABLE", key, "", complaint, "")
         retracted = {r.ref for r in recs if r.kind == "RETRACTED"}
         hand = {r.ref for r in recs if r.kind == "CHECKED"}
+        # A NOTE is counted and never consulted. It is deliberately absent from
+        # both sets above: it marks nothing checked and retracts nothing, so a
+        # finding carrying one is replayed exactly as if it did not.
+        n["notes"] += sum(1 for r in recs if r.kind == "NOTE")
         epath = out / "text" / f"{key}.md"
         text = epath.read_text(encoding="utf-8", errors="replace") if epath.is_file() else None
         rng = bib_page_range(out, key)
@@ -922,18 +979,35 @@ def replay(out: Path, only: str | None, show_all: bool) -> int:
     print(f"    {n['quote']:4d} storing a quote differing from the extract's own "
           f"characters -- {n['quote'] - n['dead_quote']} live, {n['dead_quote']} "
           f"already retracted")
+    if n["notes"]:
+        print(f"  {n['notes']:6d} NOTE record(s), counted and consulted for nothing: a note "
+              f"settles\n         no verdict above, by design")
     print(f"  reader:")
     print(f"    {n['unreadable']:4d} block(s) this tool could not read in its own format")
     live = n["disagree"] - n["dead_disagree"]
     print(f"\n{n['retracted']} of the {n['records']} records carry a RETRACTED record and "
-          f"stay in the file\nforever, so they disagree with this tool forever. Only a LIVE "
-          f"disagreement or an\nunreadable block sets the exit status; quote drift never "
-          f"does, being a standing\ncondition of every record written before 0.50.0.")
+          f"stay in the file\nforever, so they disagree with this tool forever. Quote drift "
+          f"never sets the\nexit status either, being a standing condition of every record "
+          f"written before\n0.50.0.")
+    # **Two different failures, two different numbers.** A live disagreement is a
+    # claim about a PAPER: this tool and a stored record read the page
+    # differently, and a person has to decide which is right. An unreadable block
+    # is a claim about a FILE: something in findings/ is not in this tool's own
+    # format, and no paper is implicated at all. 0.51.0 gave both the status 1,
+    # so `library` ran the replay this repo tells them to run as a go/no-go,
+    # got red for two prose paragraphs that were entirely correct, and had to
+    # grep the output to find out whether anything about a paper was wrong --
+    # which is the filtered-view habit that has inverted a file's meaning here
+    # before. The status now says which, so nobody has to filter to find out.
+    print("\nExit status: 0 nothing live; 1 a LIVE disagreement about a paper; "
+          "3 only\nblock(s) this tool could not read, which is a complaint about a "
+          "file's format\nand not about any paper. 1 wins when both are present and "
+          "both are listed above.")
     if not live and not n["unreadable"]:
         print("\nNothing live.")
     print("\nNothing was written. These files are append-only: a disagreement is "
           "repaired\nwith a RETRACTED record by whoever owns the library, not by this tool.")
-    return 1 if (live or n["unreadable"]) else 0
+    return 1 if live else (3 if n["unreadable"] else 0)
 
 
 def main() -> int:
@@ -958,6 +1032,10 @@ def main() -> int:
     ap.add_argument("--retract", type=int, metavar="N", help="append a RETRACTED record for finding N")
     ap.add_argument("--by", default="", help="who checked")
     ap.add_argument("--note", default="", help="note for a CHECKED or RETRACTED record")
+    ap.add_argument("--note-on", type=int, metavar="N", dest="note_on",
+                    help="append a NOTE record about finding N: information that "
+                         "arrived later and is neither a check nor a retraction")
+    ap.add_argument("--text", default="", help="the prose body of a --note-on record")
     args = ap.parse_args()
 
     out = args.out.expanduser()
@@ -967,6 +1045,22 @@ def main() -> int:
         die("--key is required for everything but --replay")
     path = out / "findings" / f"{args.key}.md"
     today = _dt.date.today().isoformat()
+
+    if args.note_on is not None:
+        have = existing_ordinals(path)
+        if args.note_on not in have:
+            die(f"{args.key} has no record {args.note_on}"
+                + (f" (has {sorted(have)})" if have else " (no findings yet)"))
+        if not args.text.strip():
+            die("--note-on needs --text. A note with no prose records nothing, and "
+                "an empty one in an append-only file cannot be removed.")
+        if args.note:
+            die("--note is the one-line note on a CHECKED or RETRACTED record. A "
+                "NOTE's prose goes in --text.")
+        append(path, args.key,
+               render_note(next_ordinal(path), today, args.note_on, args.by, args.text),
+               args.dry_run)
+        return 0
 
     if args.check is not None or args.retract is not None:
         n = args.check if args.check is not None else args.retract

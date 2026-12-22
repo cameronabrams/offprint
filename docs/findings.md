@@ -20,6 +20,21 @@ stays, so how long a wrong claim stood is visible rather than tidied away. A
 `CHECKED` record is likewise appended, carrying who checked and when — which makes
 "what fraction of these has anyone verified?" a question with an answer.
 
+**There are three append verbs.** `--check N` writes `CHECKED`: a person
+re-verified the record against the PDF. `--retract N` writes `RETRACTED`: the
+record is withdrawn. `--note-on N --text "…"` writes `NOTE`: information that
+arrived later and is neither — a code printed in the paper turning out to be a
+typo, a figure read off the rendered page at 450 dpi. Only the first two settle
+anything, and `--replay` counts a `NOTE` without letting it change a verdict.
+
+A `NOTE` takes free prose over as many lines as it needs, which the other two do
+not; their bodies stay a single `re: N` line. Write one with:
+
+```bash
+uv run --script finding.py --key Grenier2020Optimization --note-on 1 --by cfa \
+    --text "the PDB code printed in the paper is a typo; the real entry is 6ONH"
+```
+
 Two properties do the real work:
 
 - **The quote is verified before the record is written.** It must actually appear in
@@ -70,10 +85,24 @@ defects were repairs made weeks earlier.
 **A retracted record is not a live problem, in the counts or in the exit status.**
 These files are append-only, so a repaired record stays in the file and disagrees
 with the tool forever; live and retracted are counted apart, live rows print first,
-and only a live disagreement or an unreadable block exits 1. Quote drift never does:
-every record written before 0.50.0 may carry a folded character, and a standing
-condition like that would pin the status at 1 until the last one is re-recorded. A
-run with nothing live says so and still prints the rows — exit 0 is not silence.
+and quote drift never sets the status: every record written before 0.50.0 may carry
+a folded character, and a standing condition like that would pin it at 1 until the
+last one is re-recorded. A run with nothing live says so and still prints the rows —
+exit 0 is not silence.
+
+**The status says which kind of problem it found**, because the two it can find
+are not the same kind of thing:
+
+| exit | meaning |
+|---|---|
+| 0 | nothing live |
+| 1 | a **live disagreement**: this tool and a stored record read a paper's page differently, and a person has to decide which is right |
+| 3 | only **block(s) this tool could not read**, which is a complaint about a file's format and implicates no paper at all |
+
+1 wins when both are present, and both are listed either way. Before 0.66.0 both
+exited 1, so a replay run as a go/no-go went red over two correct prose paragraphs
+that had nowhere to live, and told you nothing about whether any paper was
+involved — a check that is always failing is a check nobody reads.
 
 **Nothing is repaired:** the fix is a `RETRACTED` record written by whoever owns
 the library.

@@ -2764,6 +2764,44 @@ def main():
     check(_b6 == [] and _g6[0].kind == "RETRACTED" and _g6[0].ref == 2
           and _g6[0].by == "cfa", f"a retraction names its target ({_g6})")
 
+    # NOTE is the third append verb, added 0.66.0 because `library` had two real
+    # records with nowhere to go: a PDB accession that turned out to be a typo,
+    # and a figure read at 450 dpi. Neither is a check and neither is a
+    # retraction, so both sessions appended prose and the parser refused the
+    # file -- which turned --replay, the go/no-go this repo prescribes, red for
+    # a reason unrelated to any paper.
+    _note = fnd.render_note(3, "2026-12-22", 1, "cfa",
+                            "Resolution: the code is a typo.\nThe real entry is 6ONH.")
+    _g7, _b7 = fnd.parse_findings(_note)
+    check(_b7 == [] and len(_g7) == 1 and _g7[0].kind == "NOTE",
+          f"a rendered NOTE parses back ({_b7})")
+    check((_g7[0].ordinal, _g7[0].ref, _g7[0].by) == (3, 1, "cfa"),
+          "a NOTE names its target and its author")
+    # The prose body is the whole point of the verb, so multi-line must survive
+    # exactly: a resolution that loses its second line is worse than no verb.
+    check(_g7[0].note == "Resolution: the code is a typo.\nThe real entry is 6ONH.",
+          f"multi-line prose round-trips byte for byte ({_g7[0].note!r})")
+    _g8, _b8 = fnd.parse_findings(fnd.render_note(2, "2026-12-22", 1, "", "one line"))
+    check(_b8 == [] and _g8[0].by == "", "a NOTE with no author round-trips")
+
+    # An empty note in an append-only file cannot be taken back out, so it is
+    # refused at both ends -- here by the reader, and by --note-on at the writer.
+    _g9, _b9 = fnd.parse_findings("## 2 \u00b7 NOTE \u00b7 2026-12-22\nre: 1\n")
+    check(_g9 == [] and len(_b9) == 1 and "no prose" in _b9[0],
+          f"a NOTE with no prose is a complaint, not an empty record ({_b9})")
+    _g10, _b10 = fnd.parse_findings("## 2 \u00b7 NOTE \u00b7 2026-12-22\nsome prose\n")
+    check(_g10 == [] and len(_b10) == 1 and "re: N" in _b10[0],
+          f"a NOTE that names no target is a complaint ({_b10})")
+
+    # **Loosening the NOTE body must not loosen the other two.** A NOTE takes
+    # free prose; CHECKED and RETRACTED still take exactly one `re: N` line,
+    # because their meaning is narrow and a reader relies on that. This is the
+    # regression for the edit someone makes next.
+    _g11, _b11 = fnd.parse_findings("## 5 \u00b7 CHECKED \u00b7 2026-12-22\n"
+                                    "re: 2\n\nand then some prose\n")
+    check(_g11 == [] and len(_b11) == 1 and "single 're: N' line" in _b11[0],
+          f"a CHECKED record still refuses a prose body ({_b11})")
+
     print("\nfinding.py: --replay re-checks durable records and writes nothing")
 
     _rp = Path(tempfile.mkdtemp())
@@ -2844,6 +2882,57 @@ def main():
                            "--out", str(_rp), "--replay"], capture_output=True, text=True)
     check("UNREADABLE" in _rr2.stdout and "1 block(s) this tool could not read" in _rr2.stdout,
           "a file this tool did not write is a complaint with a count behind it")
+
+    # **Two different failures, two different statuses** (0.66.0). Every
+    # disagreement above is retracted by now, so the only thing wrong is a block
+    # in this tool's own format -- a claim about a FILE, with no paper
+    # implicated. `library` ran this as the go/no-go this repo prescribes, got a
+    # bare 1 for two correct prose paragraphs, and had to grep the output to
+    # learn whether any paper was involved.
+    check(_rr2.returncode == 3,
+          f"an unreadable block alone exits 3, not 1 ({_rr2.returncode})")
+    check("Exit status: 0 nothing live; 1 a LIVE disagreement" in _rr2.stdout,
+          "and the report states what each status means, so nobody has to filter")
+
+    # And a live disagreement still wins, so the sharper signal is never masked
+    # by the weaker one.
+    (_rp / "findings" / "Ninarello2017Models.md").write_text(
+        fnd.HEADER.format(key="Ninarello2017Models")
+        + "\n" + fnd.render_finding(1, "2026-11-07", "q1", "", "marker p. 2 \u00b7 printed "
+                                     "021039-9 (offset +7, derived from 5 pages)",
+                                     "Earlier work [24\u201327] showed.", ""),
+        encoding="utf-8")
+    _rr4 = subprocess.run([sys.executable, str(Path(__file__).parent / "finding.py"),
+                           "--out", str(_rp), "--replay"], capture_output=True, text=True)
+    check(_rr4.returncode == 1,
+          f"a live disagreement outranks an unreadable block ({_rr4.returncode})")
+    check("UNREADABLE" in _rr4.stdout and "DISAGREES" in _rr4.stdout,
+          "and both are still listed, because one status is not one report")
+
+    # **A NOTE settles nothing, which is the property that keeps the other two
+    # verbs worth trusting.** It must not mark a finding checked by hand and
+    # must not retract it; it is counted and then consulted for nothing. The
+    # temptation when adding a third verb is to let it suppress a complaint,
+    # and that would quietly spend the narrowness of CHECKED and RETRACTED.
+    (_rp / "findings" / "Garbled2020Thing.md").unlink()
+    (_rp / "findings" / "Ninarello2017Models.md").write_text(
+        fnd.HEADER.format(key="Ninarello2017Models")
+        + "\n" + fnd.render_finding(1, "2026-11-07", "q1", "", "marker p. 2 \u00b7 printed "
+                                     "021039-9 (offset +7, derived from 5 pages)",
+                                     "Earlier work [24\u201327] showed.", "")
+        + "\n" + fnd.render_note(2, "2026-12-22", 1, "cfa",
+                                 "Looked at this again; the page is as printed."),
+        encoding="utf-8")
+    _rr5 = subprocess.run([sys.executable, str(Path(__file__).parent / "finding.py"),
+                           "--out", str(_rp), "--replay"], capture_output=True, text=True)
+    check(_rr5.returncode == 1,
+          f"a NOTE does not settle a live disagreement ({_rr5.returncode})")
+    check("[checked by hand]" not in _rr5.stdout and "[retracted]" not in _rr5.stdout,
+          "and does not mark the record checked or retracted")
+    check("1 NOTE record(s), counted and consulted for nothing" in _rr5.stdout,
+          f"while still being counted, so it is not invisible ({_rr5.stdout[-500:]!r})")
+    check("1 FINDING records in 1 file(s)" in _rr5.stdout,
+          "and a NOTE is not counted as a FINDING")
 
     shutil.rmtree(_rp, ignore_errors=True)
     shutil.rmtree(_fo, ignore_errors=True)
