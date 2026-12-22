@@ -2543,6 +2543,48 @@ the run's own counters.
 `Li2001Phage` goes `immunodeficiency` 0 -> 8 and `Abrams2010Large` comes out
 **byte-identical**, all 35 overbars intact.
 
+### The summary read as a clean finish and the traceback was nine lines below it
+
+0.70.1 shipped a crash, and `library` refused to run it. `main()` bound the
+argparse namespace to `a` and the reporting section then reused `a` as a loop
+variable over `opmoved`, so `a.write` raised `AttributeError` -- only when the
+operators list was non-empty, which on this library it always is.
+
+**The ordering is what made it dangerous rather than merely broken.**
+Extracts were written inside the reporting loop and the manifest at the end,
+so a `--write` would have rewritten 46 extracts and died before the manifest
+existed: the library modified, and no record of what changed. That is the one
+shape this repo keeps saying it will not ship. **The record of a destructive
+act has to be durable before the act**, so the run now plans everything,
+prints the whole report, writes the manifest, and only then touches an
+extract. A test patches `Path.write_text` to die on the first extract and
+asserts the manifest is still there.
+
+**But the bug is not the lesson. How it survived is.** Every probe this
+session ran against that script grepped the output for the lines it expected
+-- `repaired, `, `settled after`, `NOT settled` -- and not one of them read
+the tail. The summary line those greps found says `46 repaired ... 0 refused`
+and reads as a complete, successful run; the traceback is nine lines further
+down in the same file, and that file was sent to a peer as evidence. This is
+the `grep GREEK` case exactly, which is recorded two sections above in this
+same file and was written by this session three days earlier: **a filter
+chosen for the category you expect removes the evidence that the category is
+wrong.**
+
+**And the verification passed BECAUSE of the crash, which is the part to sit
+with.** The scratch `--write` died after writing all 46 extracts, so the body
+diff found 46 changed, 0 shrunk, 0 bad characters -- every number correct,
+every invariant held. What the crash prevented was the manifest, and nothing
+in a check of `text/` can see a file that was never created in `.mirror/`.
+`library`'s sentence from 0.64.0 applies verbatim and this session had
+already written it down: *you checked what REMAINED; this was in what was
+CREATED* -- here, in what was NOT. An exhaustive audit of the artifact a pass
+produces says nothing about the artifact it failed to produce.
+
+Two habits follow, and they cost nothing: **read a run's output whole at
+least once before quoting it**, and **check the exit status**, which was 1
+on every one of those runs and was never looked at.
+
 **One number reconciled on the way and is worth keeping.** `library` said
 `immunode®ciency` appears eight times and this session measured nine. Both
 are right: `grep -c` counts LINES and the regex counted OCCURRENCES. The

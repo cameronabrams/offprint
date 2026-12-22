@@ -6991,6 +6991,68 @@ def main():
     finally:
         rt.SENSES, rt.MINTABLE = saved, saved_mint
 
+    # **An end-to-end run, because every unit above passed while the CLI
+    # crashed.** 0.70.1 bound the argparse namespace to `a` and then reused
+    # `a` as a loop variable in the reporting section, so `a.write` raised
+    # AttributeError nine lines after a summary that read as a clean finish.
+    # Every probe this session ran grepped the output for the lines it
+    # expected and never read the tail. A test that calls main() does.
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        (tmp / "text").mkdir()
+        head = "---\ntitle: t\n---\n*Cite as `K`.*\n"
+        (tmp / "text" / "Damaged.md").write_text(
+            head + "identi\u00aecation and speci\u00aec results\n",
+            encoding="utf-8")
+        (tmp / "text" / "Clean.md").write_text(
+            head + ("identification specific " * 6) + "\n", encoding="utf-8")
+        saved_op, saved_argv = mm.ascii_operator_suspect, sys.argv
+        # Force the operators flag to differ before/after, which is the
+        # branch that populated `opmoved` and tripped the shadowing.
+        mm.ascii_operator_suspect = lambda b: "x" if "\u00ae" in b else "y"
+        try:
+            sys.argv = ["reletter.py", "--out", str(tmp), "--write"]
+            rc = rt.main()
+        finally:
+            mm.ascii_operator_suspect, sys.argv = saved_op, saved_argv
+        man = list((tmp / ".mirror").glob("reletter-manifest-*.tsv"))
+        body = (tmp / "text" / "Damaged.md").read_text(encoding="utf-8")
+        check(rc == 0 and man and "identification" in body
+              and "repaired:" in body,
+              f"main() runs end to end with the operators flag moving, "
+              f"writes the manifest and the extract (rc={rc}, "
+              f"manifest={bool(man)})")
+
+        # The manifest must be durable BEFORE any extract is touched: a
+        # --write that dies partway must not leave the library changed with
+        # no record of what changed, which is what 0.70.1 would have done.
+        for f in (tmp / ".mirror").glob("*.tsv"):
+            f.unlink()
+        (tmp / "text" / "Damaged.md").write_text(
+            head + "identi\u00aecation and speci\u00aec results\n",
+            encoding="utf-8")
+        real_write = Path.write_text
+
+        def boom(self, *aa, **kw):
+            if self.parent.name == "text":
+                raise RuntimeError("disk full")
+            return real_write(self, *aa, **kw)
+        Path.write_text = boom
+        try:
+            sys.argv = ["reletter.py", "--out", str(tmp), "--write"]
+            try:
+                rt.main()
+            except RuntimeError:
+                pass
+        finally:
+            Path.write_text, sys.argv = real_write, saved_argv
+        check(list((tmp / ".mirror").glob("reletter-manifest-*.tsv")),
+              "the manifest survives a run that dies on the first extract "
+              "write -- the record of a destructive act is durable before "
+              "the act")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     check(rt.MINTABLE == set("filv"),
           "the mintable set is the four letters the senses are built from, "
           "and a space is not among them")

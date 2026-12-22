@@ -353,17 +353,17 @@ def main() -> int:
     ap.add_argument("--only", nargs="*", metavar="KEY",
                     help="limit to these citation keys")
     ap.add_argument("--version", action="version", version=mm.__version__)
-    a = ap.parse_args()
+    args = ap.parse_args()
 
     print(f"reletter.py (offprint {mm.__version__}) -- "
-          f"{'WRITE' if a.write else 'DRY RUN'} over {a.out}")
-    text = a.out / "text"
+          f"{'WRITE' if args.write else 'DRY RUN'} over {args.out}")
+    text = args.out / "text"
     paths = sorted(text.glob("*.md"))
     if not paths:
         print(f"! no extracts under {text}")
         return 1
-    if a.only:
-        want = set(a.only)
+    if args.only:
+        want = set(args.only)
         todo = [p for p in paths if p.stem in want]
         for k in sorted(want - {p.stem for p in todo}):
             print(f"! no such extract: {k}")
@@ -404,9 +404,9 @@ def main() -> int:
     changed = clean = refused = 0
     edits = 0
     minted, left, refusals, decisions = Counter(), Counter(), [], []
-    opmoved = []
+    opmoved, planned = [], []
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    manifest = a.out / ".mirror" / f"reletter-manifest-{stamp}.tsv"
+    manifest = args.out / ".mirror" / f"reletter-manifest-{stamp}.tsv"
     rows = ["key\toffset\tglyph\twrote"]
 
     for p in paths:
@@ -428,13 +428,12 @@ def main() -> int:
         edits += len(r["edits"])
         minted.update(r["minted"])
         rows += [f"{p.stem}\t{o}\t{g}\t{s}" for o, g, s in r["edits"]]
-        if a.write:
-            did = sorted({f"{g}->{s}" for _, g, s in r["edits"]})
-            p.write_text(mm.rewrite_extract(
-                raw, mm.stamp_repaired(
-                    r["generated"],
-                    [f"Latin-1 ligature ({', '.join(did)})"]),
-                r["new_body"]), encoding="utf-8")
+        did = sorted({f"{g}->{s}" for _, g, s in r["edits"]})
+        planned.append((p, mm.rewrite_extract(
+            raw, mm.stamp_repaired(
+                r["generated"],
+                [f"Latin-1 ligature ({', '.join(did)})"]),
+            r["new_body"])))
 
     print(f"\n  {changed} extract(s) repaired, {edits} edit(s); "
           f"{clean} already clean; {refused} refused")
@@ -477,12 +476,26 @@ def main() -> int:
         for key, why in refusals:
             print(f"    {key}: {why}")
 
-    if a.write and len(rows) > 1:
+    if not args.write:
+        print("\n  DRY RUN -- nothing written. Re-run with --write.")
+        return 0
+
+    # **The manifest is written BEFORE the first extract, and the whole
+    # report is printed before either.** 0.70.1 did it the other way: it
+    # wrote each extract inside the reporting loop and the manifest at the
+    # end, so a crash anywhere in between left the library modified with no
+    # record of what had changed -- which is exactly what happened. A
+    # variable shadowing `args` raised `AttributeError` nine lines after a
+    # summary that read as a clean finish, and a `--write` would have
+    # rewritten 46 extracts and died before the manifest existed. The record
+    # of a destructive act has to be durable before the act, not after it.
+    if len(rows) > 1:
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
-        print(f"\n  manifest: {manifest}")
-    elif not a.write:
-        print("\n  DRY RUN -- nothing written. Re-run with --write.")
+        print(f"\n  manifest written FIRST: {manifest}")
+    for q, text in planned:
+        q.write_text(text, encoding="utf-8")
+    print(f"  {len(planned)} extract(s) written")
     return 0
 
 
