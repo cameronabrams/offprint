@@ -2399,12 +2399,46 @@ alone as an overbar. Measured:
   so `¯β` is excluded and `¯mj` beside it is converted to `flmj`, in
   Cameron's own TAMD methods.
 
-**And this session's overbar count was a floor by 2.2x**, which is the third
-probe in one thread to describe a subset and report it as the thing: `¯`
-plus exactly one letter gives 298 in 46 files, and allowing a one-to-three
-letter variable name gives **669 in 79**. It also miscounted `speci¯c` as an
-overbar, by keying on what FOLLOWS the glyph when the discriminator is what
-precedes it -- a ligature has word material before it and a bar does not.
+**This session's own overbar probe was wrong twice, in opposite
+directions.** It first miscounted `speci¯c` as an overbar by keying on what
+FOLLOWS the glyph when the discriminator is what precedes it -- a ligature
+has word material before it and a bar does not. Corrected, it gave 298, and
+this session then called the wider 669 a floor. `library` corrected that:
+**669 is a CEILING with ligatures inside it**, because `¯ow`, `¯ux`, `¯le`
+and `¯eld` are word-initial ligatures sitting in the same shape as `¯h` and
+`¯x`. The 669-vs-1,150 gap between the two sessions reconciled to a
+definition rather than a disagreement -- 1,150 puts no constraint on what
+follows the run.
+
+### Run length decides, and word-ness is dangerous at exactly one letter
+
+Decomposing the 669 case-sensitively: **298 are a one-letter run, 240 are a
+two-or-three-letter run that expands to a word the corpus writes plainly
+(`¯ow` flow, `¯ux` flux, `¯les` files, `¯eld` field, `¯rst` first), and 131
+expand to nothing** -- `¯HE`, `¯Ns`, `¯mj` the TAMD mass term, `¯Fab` an
+antibody fragment under a bar.
+
+So **"expand it and keep the reading that is a real word" is sound above one
+letter and actively misleading at exactly one**, which is where the bars
+are. `library` named `¯x`/`fix`; it is the second-worst of a family, and the
+measurement is the argument:
+
+| run | occ | expands to | corpus count of the expansion |
+|---|---|---|---|
+| `¯g` | 2 | `fig` | **42,189** |
+| `¯t` | 4 | `fit` | 3,945 |
+| `¯x` | 28 | `fix` | 259 |
+| `¯n` | 13 | `fin` | 57 |
+
+**The more common the short word, the more confident the wrong answer**, and
+a physics paper bars exactly these letters. So the gate is run length FIRST,
+then word-ness: a one-letter run is refused whatever it expands to.
+
+**And the first version of that classifier got `¯Y`, `¯M`, `¯m` and `¯v`
+wrong by case folding** -- `fly` at 368 made `¯Y` look like a ligature when
+it is Y-bar in `Brunet2003Fluctuations`. Case folding can only ADD matches,
+which is the third time that has bitten in this repo and the second this
+week.
 
 ### Why this one may still be repairable, unlike `½`
 
