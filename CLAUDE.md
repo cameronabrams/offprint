@@ -204,10 +204,13 @@ left to connect the two.
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
 `zotero_push.py`, `zotero_delete.py`, `recompose.py`, `respace.py` and
 `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
-**`unweld.py` is a migration and is meant to be deleted once it has run**,
-the way `reheader.py` and `symbolsweep.py` were: it repairs the 1,743
-extracts the section below describes, and the cause is fixed in
-`rewrite_extract`, so nothing can weld a marker again.
+**`unweld.py` was the third migration of this kind and ended the same way.**
+It put the page-1 marker back on its own line in the 1,743 extracts
+`recompose.py` had welded it onto, on 2026-12-22, and was deleted the same
+day; `git show v0.69.0:unweld.py` has it if it is ever needed again. It
+should not be: the cause is fixed in `rewrite_extract`, so nothing can weld
+a marker in the first place. What survives in the tree is the part that was
+never migration-specific, `rewrite_extract` itself, and its tests.
 **`reheader.py` existed for one afternoon and is deliberately gone.** It swept
 the 2,857 extracts whose generated preamble had frozen under a retired
 backend's name, on 2026-12-01, and was deleted the same day under its own
@@ -2318,6 +2321,23 @@ ones all sit over intact extracts this sweep cannot reach.
 **No `repaired:` clause.** That line means the body no longer matches what
 the extractor produced; this sweep makes it match again, so a clause would
 say the opposite of what happened. The manifest is the record.
+
+**It ran on 2026-12-22**: 1,743 written, 0 refused, manifest in
+`.mirror/unweld-manifest-20261222T194724Z.tsv`. Afterwards the live tree is
+2,946 anchored, 0 welded, and the two leaks that motivated it are closed and
+re-measured by `library` — `pagination` as a body hit 1 → 0, and the
+false-positive files for a plain `grep structure` 165 → 0.
+
+**`library`'s verification used an invariant neither of this session's
+probes had, and it closes a hole they left.** Every one of the 1,743 files
+grew by **exactly one byte** — a single-valued distribution across 1,743
+files, which no addition, deletion or alteration anywhere could survive.
+This session checked `shrank: 0` and `grew by more than one byte: 0`, which
+together allow an **equal-length** change, and the whitespace-strip probe
+beside them would have missed a whitespace-for-whitespace substitution
+specifically. Neither gap was real here. The point is the shape:
+**a distribution with one value in it is a stronger claim than a pair of
+one-sided bounds**, and it costs the same to compute.
 
 ### A dependency rule that knew one spelling of the import
 
