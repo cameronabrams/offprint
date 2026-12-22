@@ -2357,6 +2357,73 @@ INDENTED inside a module-level `try`: a column-0 pattern misses it and
 `^\s*import requests` would instead catch a lazy import inside a function,
 which belongs to its caller. Only the AST tells those apart.
 
+## A ligature stored as Latin-1, where the glyph does not decide the letter
+
+`library` filed this on 2026-12-22 while verifying newly filed CD4-mimetic
+papers. A typesetting era, concentrated 1997-2006, renders **fi** as `®` and
+**fl** as `¯` -- not deleted, not kept as U+FB01, but substituted for a
+different and perfectly valid Latin-1 character. `Li2001Phage` is the clear
+case: `grep -c immunodeficiency` returns **0** on an HIV paper that uses the
+word eight times, because it is stored as `immunode®ciency`.
+
+Reproduced here exactly: **211 extracts, 5,336 occurrences.** It is a
+distinct family from the one `recompose.py` repaired -- that used an
+explicit U+FB00-FB04 table and could not have touched these.
+
+**`library` reported their own first count as 3x low and said why**, which
+is the part to keep: `[a-z][®¯][a-z]` requires a letter BEFORE the glyph, so
+it misses every word-initial form, and `®rst`, `¯ow`, `¯uorescence` and
+`¯uctuations` are the commonest forms there are.
+
+### The rule that suggests itself is wrong four ways, and the fourth is in the report's own example
+
+Their proposal was `®`->fi, `¯`->fl, with `¯` beside a GREEK letter left
+alone as an overbar. Measured:
+
+- **The glyph does not determine the letter; the FILE does.** `¯` means
+  **fi** in `Andrianov2018Potential` (46 occurrences -- `speci¯c`,
+  `identi¯cation`, `Scienti¯c`, `¯rst`) and in `Suplatov2020Easyamber` (16),
+  with zero fl-evidence in either. A global `¯`->fl writes `identiflcation`
+  into an HIV paper.
+- **`®` is not always a ligature.** In `Manz1999Flow`, `Langer2003Advances`
+  and `Thompson2002Pore` it is the letter **`v`**: `Re®.` is Rev.,
+  `in®estigated`, `respecti®ely`, `®elocimetry`, `Quantitati®e`, and zero
+  fi-evidence in the file.
+- **`®` is also a REGISTERED SIGN**, 256 occurrences: `Lipozyme®` 42,
+  `PONDR®` 22, `Strep-tag®`, `Ecoflex®`, `CellTiter-Glo®`, `Waters®`. The
+  rule writes `Lipozymefi`. And the trap inside that trap: `signi®-` and
+  `coef®-` also close a word with nothing word-like after them, and those
+  ARE ligatures broken by a line-break hyphen.
+- **The Latin/Greek split fails on the drop's own quoted line.**
+  `Abrams2010Large` writes `¯mj` -- m-bar, subscript j -- and `m` is Latin,
+  so `¯β` is excluded and `¯mj` beside it is converted to `flmj`, in
+  Cameron's own TAMD methods.
+
+**And this session's overbar count was a floor by 2.2x**, which is the third
+probe in one thread to describe a subset and report it as the thing: `¯`
+plus exactly one letter gives 298 in 46 files, and allowing a one-to-three
+letter variable name gives **669 in 79**. It also miscounted `speci¯c` as an
+overbar, by keying on what FOLLOWS the glyph when the discriminator is what
+precedes it -- a ligature has word material before it and a bar does not.
+
+### Why this one may still be repairable, unlike `½`
+
+This is the `½`/`¼`/`\x01` conclusion arriving again -- **the substitution is
+font-specific, so no per-library table can be right.** What is different is
+that the damaged words are ordinary English and the file itself usually says
+which sense it means, so the decision can be made PER FILE from the file's
+own unambiguous words, the way the `D-Glu` exclusion and the SOFT HYPHEN
+test already are. 34 files evidence `¯` = fl, 2 evidence `¯` = fi, 38
+evidence `®` = fi. A file with no evidence, or with both, is refused whole
+and named -- and the measurement is what says no file carries both, not the
+absence of a counterexample.
+
+**Nothing is built.** A body rewrite is Cameron's call. If it is approved,
+the per-file sense determination is the part that needs to survive review,
+and the validation is two named files: `Li2001Phage`, where
+`immunodeficiency` must go 0 -> 8, and `Abrams2010Large`, where every
+overbar must survive byte-identical.
+
 ## A guard that fires on emptiness cannot see a sliver
 
 0.62.0's library-wide `--reassess` **destroyed ten OCR'd extracts and
