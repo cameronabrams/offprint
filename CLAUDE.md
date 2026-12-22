@@ -2314,7 +2314,29 @@ declaring themselves clean.
 
 **The must-not-flag set came from `library` and it passes.** 59 extracts
 carry a correct, literal `P < 0.05`; none trips the P-value route at any
-gate, because the substituted form is a different character. The two
+gate, because the substituted form is a different character.
+
+**Their count was 48 against this session's 59 and the gap did not
+close.** Two of the eleven are this session's looseness — the `>` form
+and a bare `.05` with no leading zero — and the other nine are
+unexplained, with no variant tried landing on 48. The useful move was
+not to keep hunting a reconciliation but to ask whether the
+disagreement reaches the conclusion, and it does not: the control was
+re-run at six definitions from 29 files to 126, and **exactly one is
+flagged in every one of them**, the same file each time, correctly.
+Every control rate (1.6–3.4%) sits BELOW the corpus base rate of 5.1%,
+which is stronger evidence than a bare zero: a file printing a real
+inequality is if anything cleaner than one drawn at random.
+
+So **a count you cannot reconcile is not automatically a result you
+cannot use — but saying so is only honest if you check**, and it is
+checkable only because the claim was stated as a rate rather than as a
+count. The companion to yesterday's rule about chasing a gap between two
+instruments: chase it, and when it will not close, measure whether it
+moves the answer and leave it open in writing rather than retiring it
+quietly. One aside that fell out of the same measurement: a probe for a
+literal `<` matches EVERY extract in the mirror, because `<!-- p. N -->`
+is a page marker. The two
 known survivors of the prose gate — `Ren2013Climbing` and
 `Yarus2011Meaning` — are silent under the axis suppressor, and a test
 neuters that suppressor to prove it can fire.
