@@ -2130,6 +2130,72 @@ European surname must try the broken spelling. Flagging 1,460 extracts would
 have been the minted-key alarm; repairing them is what the flag would have
 been asking for.
 
+## A space that is not a space, and the one that carries ink
+
+`library` found this on 2026-12-22 while closing a count that would not
+reconcile — their 48 against this session's 59 for extracts carrying a
+literal `P < 0.05`. The cause was a literal space in their probe where
+this one used `\s`, and **the eleven files do not have a space at all**:
+they have U+2009 THIN SPACE, U+00A0 NO-BREAK SPACE, a MIDDLE DOT, or
+nothing. Their sentence is the one to keep: *"I reported what my regex
+could see as a count of a thing in the world."*
+
+**It is far wider than the operators flag.** `grep -F 'et al'` matches
+2,515 extracts; 37 write it with a non-ASCII space, and **24 of those are
+TOTAL misses** — every occurrence in the file uses the odd character, so
+the file is invisible rather than undercounted. `Xiao2020Hiv`,
+`Ward2017Hiv` and `Wrobel2020Sars` are among them. Reproduced here
+exactly. Same shape as the ligature class: a confident partial, which is
+worse than a zero because nobody re-runs a plausible number.
+
+**Their 143 was offered as a floor and was right to be.** They tested
+three code points; the body-only total for the whole space-like category
+is **265 extracts**, and the two largest contributors are ones they did
+not test — **U+200B ZERO WIDTH SPACE (114 files) and U+00AD SOFT HYPHEN
+(110)**. EN, EM and HAIR SPACE add 121 more between them.
+
+**Their NBSP count of 122 against this session's 72 is the front-matter
+tier again, for the third time in two days.** 50 of those files carry the
+character only in the GENERATED preamble, in `title:`, where ACS metadata
+writes `Polycarbonate:\xa0 Liquid`. Neither number is wrong and they
+answer different questions; for a claim about whether a PAPER's words are
+findable, the body is the one that counts.
+
+### The category splits three ways, and only two are safe to normalize
+
+By what the character does to ink, which is the distinction that matters
+and is not the distinction the Unicode category makes:
+
+- **Renders as a gap** — NBSP, THIN, NNBSP, EN, EM, HAIR. Collapsing to
+  an ASCII space is lossless: it is a gap before and a gap after, and
+  nothing lives in which width it was.
+- **Renders as nothing** — ZWSP, ZWJ, FEFF. Deleting is lossless for the
+  same reason. Mostly broken URLs: `creat<ZWSP>iveco<ZWSP>mmons.org`.
+- **SOFT HYPHEN is neither, and a sweep that lumps it in with the rest
+  does real damage.** It renders as a hyphen at a line break and as
+  nothing elsewhere, so nothing downstream can tell a line-break hyphen
+  from a real hyphen the publisher encoded as SHY.
+
+Measured over 278 SHY word-joins, judged by the file's own evidence — the
+`D-Glu` test from `symbol_font_suspect`, reused: the file settles **161 as
+deletions**, **0 as hyphens**, and **cannot settle 117**. Both verdicts
+really occur in that undecidable bucket. `un<SHY>certain` and
+`t<SHY>housands` want deletion; `X<SHY>ray`, `so<SHY>called`,
+`A<SHY>site` and `E<SHY>site` want a hyphen, and deleting writes `Xray`,
+`socalled`, `Asite` and `Esite` into the artifact that outlives the PDF.
+`Trabuco2008Flexible` writes `X<SHY>ray` eight times and spells neither
+`X-ray` nor `Xray` anywhere else, so no amount of reading that file
+resolves it.
+
+**That is `Doman´ski` again** — the ambiguity is in the language rather
+than in the character set, and a rule confident enough to repair
+`uncertain` arrives pointed straight at `X-ray`. The 30 joins with a stem
+of two letters or fewer are where every wrong answer sits, and are the
+bucket to refuse by name rather than resolve.
+
+Nothing is built and nothing is swept: a body rewrite is Cameron's call,
+the way `recompose.py` was.
+
 ## A guard that fires on emptiness cannot see a sliver
 
 0.62.0's library-wide `--reassess` **destroyed ten OCR'd extracts and
