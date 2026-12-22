@@ -295,7 +295,7 @@ the tool did it.
 There is **one `repaired:` line however many sweeps have run**: a later one
 appends its clause to the existing line rather than adding a second key.
 
-Repairs exist in two scripts, all deterministic and none a guess.
+Repairs exist in three scripts, all deterministic and none a guess.
 `recompose.py` writes the first three:
 
 - **ligature** — `reﬁned` written back as `refined`, so the word answers a
@@ -323,6 +323,28 @@ accent repair: a stray diacritic in a scan is a misread glyph.
 - **zero-width** — a ZERO WIDTH SPACE, ZERO WIDTH JOINER or BYTE ORDER MARK
   deleted. These render as nothing, so deleting them reproduces the printed
   page; they are overwhelmingly inside broken URLs.
+
+`reletter.py` writes the last one:
+
+- **Latin-1 ligature** — a `®` or `¯` standing in for the letters it
+  replaced, written back. The clause names the substitution it undid, as in
+  `Latin-1 ligature (®->fi, ¯->fl)`, because **the glyph does not decide the
+  letter and the file does**: `®` is `fi` in `Li2001Phage`
+  (`immunode®ciency`), `ff` in `Andrianov2018Potential` (`di®erent`) and the
+  letter `v` in `Manz1999Flow` (`®elocimetry`), while `¯` is `fl` in most
+  files and `fi` in two.
+
+  The sense is settled per file from that file's own words, using the rest of
+  the library as the dictionary, and a file whose sense cannot be settled is
+  left alone entirely. Three things are never touched: a genuine REGISTERED
+  SIGN (`Lipozyme®`), an overbar on a variable (`¯β`, `¯mj`, the `G¯o` model),
+  and a one-letter run — `¯x` expands to `fix`, which is a word, and x-bar is
+  what was meant.
+
+So if you are searching an extract that has **no** `repaired:` line, a word
+containing `fi`, `fl`, `ff`, `ffi` or `ffl` may still be stored with a
+ligature or a look-alike, and a European surname may still be broken. Search
+both spellings.
 
 **SOFT HYPHEN is never touched**, in any file. It renders as a hyphen at a
 line break and as nothing elsewhere, and nothing downstream can tell those

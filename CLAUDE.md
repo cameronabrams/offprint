@@ -202,8 +202,8 @@ left to connect the two.
 `get_pdf.py`, `refs.py`,
 `finding.py`, `pdbrefs.py`, `pdbxref.py`, `doixref.py`, `citemap.py`,
 `zotero_source.py`, `zotero_attach.py`, `zotero_edit.py`, `zotero_inbox.py`,
-`zotero_push.py`, `zotero_delete.py`, `recompose.py`, `respace.py` and
-`whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
+`zotero_push.py`, `zotero_delete.py`, `recompose.py`, `respace.py`,
+`reletter.py` and `whatbreaks.py` are separate CLIs that reuse its generators and `DEFAULT_OUT`.
 **`unweld.py` was the third migration of this kind and ended the same way.**
 It put the page-1 marker back on its own line in the 1,743 extracts
 `recompose.py` had welded it onto, on 2026-12-22, and was deleted the same
@@ -2484,11 +2484,69 @@ evidence `®` = fi. A file with no evidence, or with both, is refused whole
 and named -- and the measurement is what says no file carries both, not the
 absence of a counterexample.
 
-**Nothing is built.** A body rewrite is Cameron's call. If it is approved,
-the per-file sense determination is the part that needs to survive review,
-and the validation is two named files: `Li2001Phage`, where
-`immunodeficiency` must go 0 -> 8, and `Abrams2010Large`, where every
-overbar must survive byte-identical.
+### What shipped: `reletter.py`, 0.70.0
+
+Cameron approved the body rewrite on 2026-12-22, relayed through `library`,
+who also set its shape: emit the per-file decision in the dry run, and refuse
+rather than guess. Measured over the live library: **46 extracts repaired,
+3,652 edits, 0 refused.**
+
+**The sense is decided per file and the dictionary is the rest of the
+library.** `VOCAB` is every alphabetic token in every extract body, counted
+case-sensitively -- this literature's own English, which knows
+`velocimetry`. Four things in the design are there because the dry run or
+this file taught them.
+
+**Only a DISCRIMINATING occurrence votes.** `o®er` is `offer` under ff and
+`over` under v, and both are words this corpus writes, so it says nothing
+about which sense the file uses. Counting it for both put `Manz1999Flow` at
+v=11 ff=3 and lost the margin on a token that agreed with everyone. Set
+aside and reported, never counted.
+
+**`ff` is in the table because the dry run found it, not because anyone
+predicted it.** `Andrianov2018Potential` writes `E®ect`, `Ho®mann`,
+`di®erent` and `sca®old`, so in that one file `¯` is fi and `®` is ff. The
+first version lacked the sense and REFUSED the file rather than guessing,
+which is the behavior to keep: a missing sense costs a refusal and an
+inferred one costs a wrong word.
+
+**Deciding and substituting are iterated together, because one glyph hides
+another.** `Deuerling1999Trigger` writes `®re¯y` for `firefly`: the two
+glyphs are separated by `re`, so the scanner hands the `¯` no letters
+before it and it reads as an unvotable one-letter run -- until the `®`
+becomes `fi` and `fire¯y` presents it as word-attached. **And the pass
+enriches the dictionary it reads**, so repairing `immunode®ciency`
+elsewhere can settle a third file; the vocabulary is converged inside one
+run. Both were found only by running the dry run again after the write,
+which is 0.64.0's lesson doing its job -- a migration is at its most
+dangerous once it has succeeded.
+
+**Two flags must not move and the third is expected to.** `symbol_font:`
+and `accents:` key on characters this pass neither writes nor deletes, so
+any movement is a bug and is refused; a test neuters the sense table to
+prove that guard fires. `operators:` is different and refusing on it was
+wrong for two files: its routes key on `, . 5 6 3 1`, none of which this
+pass can delete -- it only adds letters -- so what moves is the
+`prose_share` GATE around an unchanged character.
+`Briggs2003Structural` reads `Figure 6 re¯ects`, and repairing it to
+`reflects` drops one `+--for-6`. The flag gets MORE correct, and refusing
+cost 99 real repairs to preserve a false positive. Reported, never refused.
+
+Verified on a copy of the live tree before anything was proposed: 46 bodies
+changed, 46 preambles gained a `repaired:` clause, **0 shrank**, 0
+characters minted outside `f i l v`, and a second dry run reports 0 changed
+and 2,958 already clean. The reconciliation uses an instrument the run does
+not have -- **bytes added 3,519 plus 133 single-letter `v` substitutions
+equals 3,652 glyphs removed**, computed from file lengths rather than from
+the run's own counters.
+
+`Li2001Phage` goes `immunodeficiency` 0 -> 8 and `Abrams2010Large` comes out
+**byte-identical**, all 35 overbars intact.
+
+**One number reconciled on the way and is worth keeping.** `library` said
+`immunode®ciency` appears eight times and this session measured nine. Both
+are right: `grep -c` counts LINES and the regex counted OCCURRENCES. The
+same two readings of one quantity that `read_folio` was built to end.
 
 ## A guard that fires on emptiness cannot see a sliver
 

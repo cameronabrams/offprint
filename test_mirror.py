@@ -6,6 +6,7 @@
 """Offline tests for mirror.py -- pure functions + a stubbed API."""
 import ast, copy, errno, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
+from collections import Counter
 
 sys.path.insert(0, str(Path(__file__).parent))
 import mirror as mm
@@ -6905,6 +6906,94 @@ def main():
           "SOFT HYPHEN and PARAGRAPH SEPARATOR are named in UNTOUCHED -- the "
           "second was outside the Zs sweep the category was measured with, "
           "which is why that count was a floor")
+
+    print("\nreletter.py: the glyph does not decide the letter, the file does")
+    import reletter as rt
+
+    # A dictionary standing in for the library's own vocabulary.
+    V = Counter({"identification": 99, "specific": 99, "first": 99,
+                 "flow": 99, "reflects": 99, "offer": 99, "over": 99,
+                 "different": 99, "investigated": 99, "velocimetry": 99,
+                 "Rev": 99, "fix": 99, "immunodeficiency": 99,
+                 "scaffold": 99, "files": 99, "influence": 99,
+                 "respectively": 99, "received": 99})
+
+    fi_file = "identi\u00afcation is speci\u00afc and \u00afrst of all"
+    fl_file = "re\u00afects the in\u00afuence and the \u00afow of it"
+    check(rt.decide(V, fi_file)["\u00af"][0] == "fi"
+          and rt.decide(V, fl_file)["\u00af"][0] == "fl",
+          "the same glyph resolves to fi in one file and fl in another -- "
+          "Andrianov2018Potential against every other \u00af file, which is "
+          "why no per-library table can be right")
+
+    v_file = ("in\u00aeestigated respecti\u00aeely, recei\u00aeed the "
+              "\u00aeelocimetry and Phys. Re\u00ae. o\u00aeer")
+    check(rt.decide(V, v_file)["\u00ae"][0] == "v",
+          "\u00ae resolves to the LETTER v in Manz1999Flow's shape, not to a "
+          "ligature")
+
+    # `o®er` is `offer` and `over`, so it must not vote for either. Without
+    # that, Manz1999Flow scored v=11 ff=3 and lost its margin to a token
+    # that agreed with everyone.
+    check(rt.vote(V, "o", "\u00ae", "er") == {"ff", "v"}
+          and "ambiguous, not counted" in rt.decide(V, v_file)["\u00ae"][1],
+          "an occurrence that reads as a word under two senses votes for "
+          "NEITHER, and the run says how many it set aside")
+
+    # Run length FIRST, then word-ness. `fix` is a word and x-bar is meant.
+    bar = "the value of \u00afx in the limit"
+    _, edits, left = rt.substitute(V, bar, {"\u00af": ("fi", "t"),
+                                            "\u00ae": (None, "t")})
+    check(not edits and any("one-letter run" in k for k in left),
+          "a one-letter run is refused even though `fix` is a corpus word -- "
+          "the trap `\u00afg`/`fig` sits in, with 683 occurrences behind it")
+
+    # The registered sign, and the hyphen that is not one.
+    tm = "with Lipozyme\u00ae and signi\u00ae-"
+    out, edits, left = rt.substitute(V, tm, {"\u00ae": ("fi", "t"),
+                                             "\u00af": (None, "t")})
+    check("Lipozyme\u00ae" in out and any("trademark" in k for k in left),
+          "a word-final \u00ae whose expansion is not a word is left alone -- "
+          "Lipozyme\u00ae never becomes Lipozymefi")
+    check(out.endswith("signifi-"),
+          "...but one followed by a hyphen IS repaired: a registered sign "
+          "does not end a word that continues on the next line")
+
+    check(rt.substitute(V, "\u00af\u03b2 and \u00aemj", 
+                        {"\u00af": ("fl", "t"), "\u00ae": ("fi", "t")})[1] == [],
+          "a glyph with no ASCII letter beside it is left: Abrams2010Large's "
+          "\u00af\u03b2 and the Latin \u00afmj the Greek rule would have eaten")
+
+    # Minted characters are a COUNT DELTA, never a set difference: every
+    # letter this pass writes is already somewhere in the body.
+    r = rt.repair(V, "x\n---\n*Cite as `K`.*\nidenti\u00afcation speci\u00afc")
+    check(r["minted"] and set(r["minted"]) <= set("fil"),
+          f"minting is counted as a delta, so an all-substitution pass still "
+          f"reports what it wrote ({dict(r['minted'])})")
+
+    # **A guard that cannot be made to fire is indistinguishable from one
+    # that is not wired up.** Nothing in the real table can move the
+    # symbol_font flag, so the table is neutered to prove the guard fires.
+    saved, saved_mint = rt.SENSES, rt.MINTABLE
+    try:
+        rt.SENSES = {"\u00ae": ("\u00bc",), "\u00af": ("fl",)}
+        rt.MINTABLE = set("\u00bc")          # let it past the minting guard
+        VV = Counter({"a\u00bcb": 99})
+        r = rt.repair(VV, "x\n---\n*Cite as `K`.*\na\u00aeb a\u00aeb")
+        check(r["refused"] and "symbol_font" in r["refused"],
+              f"the flag guard FIRES when a substitution would mint a "
+              f"look-alike ({r['refused']!r})")
+        rt.MINTABLE = saved_mint
+        r = rt.repair(VV, "x\n---\n*Cite as `K`.*\na\u00aeb a\u00aeb")
+        check(r["refused"] and "outside the table" in r["refused"],
+              f"and the MINTING guard fires first when the character is not "
+              f"one of the four this pass may write ({r['refused']!r})")
+    finally:
+        rt.SENSES, rt.MINTABLE = saved, saved_mint
+
+    check(rt.MINTABLE == set("filv"),
+          "the mintable set is the four letters the senses are built from, "
+          "and a space is not among them")
 
     print("\nthe version is written down once, and the mirror records it")
     check(re.fullmatch(r"\d+\.\d+\.\d+", mm.__version__) is not None,
