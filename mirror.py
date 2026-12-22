@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.70.2"
+__version__ = "0.71.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -815,7 +815,7 @@ DONE_STATUSES = ("ok", "ocr", "garbled", "no-text", "not-pdf")
 # done -- so the fix never reached the one paper it was written for. Every
 # improvement to extraction has this shape: the papers that would benefit are
 # exactly the ones already marked finished.
-EXTRACT_RULES = 5
+EXTRACT_RULES = 6
 
 
 def content_of_extract(text: str) -> int:
@@ -1076,6 +1076,63 @@ def shift_encoded(text: str) -> bool:
     return best >= SHIFT_FLOOR and best >= SHIFT_RATIO * max(base, 1)
 
 
+# A run of the SAME non-alphanumeric character is typography, not content: a
+# dot leader in a table of contents, a rule of underscores, a row of dashes.
+# It is also the single thing that most resembles a broken font encoding to a
+# test that only counts character classes.
+LEADER_RUN_MIN = 3
+# A share computed over a handful of characters means nothing, and collapsing
+# can leave a handful: a page that is ONE long rule of underscores comes out
+# as a single character, whose alnum share is 0.0 and which would therefore be
+# called garbled on no evidence at all. Below this many surviving characters
+# the page is almost entirely typography -- there is no text on it to be
+# garbled -- so it is kept, produces no marker, and is reported as blank or
+# image-only by the classifier instead, which is the honest description.
+LEADER_JUDGE_MIN = 40
+def collapse_leaders(text: str) -> str:
+    """Collapse each run of 3+ identical non-alphanumerics to one.
+
+    **Variety is what separates the two populations, not volume.** A broken
+    font encoding returns a stream of MANY different punctuation and control
+    characters -- `",   , , ?@ , :D;"` -- which this leaves almost untouched,
+    because such a stream has few long runs of one character. A dot leader is
+    ONE character repeated, so it collapses away and stops inflating the
+    denominator of `alnum_share`.
+
+    `library` found the case on 2026-12-22: `Fritschi2023Indoline-2` page 2 is
+    the supporting information's table of contents, 85.3% periods and 14.7%
+    alphanumeric, so the garble gate fired and the page was discarded --
+    silently, since a dropped page and a blank one left the same trace. The
+    page is not image-only; pdftotext reads 2,304 characters from it.
+
+    Note which way the two errors fail, because the gate has no margin on it.
+    A garbled page wrongly KEPT reads as nonsense and announces itself. A real
+    page wrongly DROPPED is invisible. This moves pages in the second
+    direction only -- it can never cause a drop that would not already happen.
+    """
+    # **The predicate is the exact complement of what `alnum_share` counts**,
+    # rather than a regex class. `\w` includes the underscore, so `[^\w\s]`
+    # leaves a rule of underscores uncollapsed while `alnum_share` still
+    # scores every one of them against the page -- the one combination that
+    # cannot be right.
+    def leaderish(c: str) -> bool:
+        return not c.isalnum() and not c.isspace()
+
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        j = i
+        while j < n and text[j] == c:
+            j += 1
+        run = j - i
+        if leaderish(c) and run >= LEADER_RUN_MIN:
+            out.append(c)            # the whole run becomes one character
+        else:
+            out.append(c * run)
+        i = j
+    return "".join(out)
+
+
 def page_is_garbled(text: str) -> bool:
     """True for a substantial page whose characters are mostly not text.
 
@@ -1084,9 +1141,25 @@ def page_is_garbled(text: str) -> bool:
     is called garbled when its letters and digits fall under
     GARBLED_ALNUM_SHARE. isalnum() counts CJK and accented letters, so a
     Japanese or French paper is not mistaken for noise.
+
+    The share is taken on the LEADER-COLLAPSED text, so a table of contents
+    is judged on its words rather than on its dots; the LENGTH is taken on
+    the real page, because whether there is enough here to judge is a
+    question about the page and not about its punctuation. The
+    rotation test below still sees the original: `shift_encoded` is about
+    letters, and collapsing punctuation neither helps nor hinders it.
     """
+    # **Length from the REAL page, share from the collapsed one.** They are
+    # different questions: "is there enough here to judge" is about the page
+    # in front of you, and collapsing the answer away let a genuinely garbled
+    # page escape by being padded with a dot run -- it fell under
+    # GARBLE_MIN_CHARS and went unjudged. Found while testing this change,
+    # which is the only reason it is not in the shipped version.
     ns = sum(1 for c in text if not c.isspace())
-    if ns >= GARBLE_MIN_CHARS and alnum_share(text) < GARBLED_ALNUM_SHARE:
+    judged = collapse_leaders(text)
+    left = sum(1 for c in judged if not c.isspace())
+    if ns >= GARBLE_MIN_CHARS and left >= LEADER_JUDGE_MIN \
+            and alnum_share(judged) < GARBLED_ALNUM_SHARE:
         return True
     return shift_encoded(text)
 
@@ -1315,10 +1388,10 @@ def page_text(page) -> tuple[str, bool, bool]:
 
 
 def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
-        str, int, int, int, float, str, str, tuple[int, int], int]:
+        str, int, int, int, float, str, str, tuple[int, int], int, dict]:
     """Return (body, pages, characters, content characters, page fraction,
     note, symbols, (pages re-cut, pages still out of order), characters
-    dropped).
+    dropped, pages absent by cause).
 
     The body keeps every character of every readable page; only the *decision*
     about whether this is a text layer uses the boilerplate-stripped count.
@@ -1353,9 +1426,20 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         pages = doc.page_count
         raw_pages = []
+        has_image = []
         for i, page in enumerate(doc):
             text, was_recut, still_bad = page_text(page)
             raw_pages.append(text)
+            # **Asked here because the document is open here**, and because
+            # it is the one thing that tells a page we discarded from a page
+            # that never had text. `library` made the case on 2026-12-22 with
+            # `Fu2018Structure`: 8 of its 29 pages carry no text layer, the
+            # string `696` is on none of the 29, and page 11 assigns R696 as
+            # an HSQC cross-peak when rendered at 900 dpi. A correct,
+            # exhaustive search of every character the mirror holds returned
+            # a wrong negative. "Page 11 is image-only" sends a reader to
+            # look; "page 11 is missing" does not.
+            has_image.append(bool(page.get_images(full=False)))
             if was_recut:
                 recut_pages.add(i)
             if still_bad:
@@ -1371,6 +1455,7 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
 
     garbled = [i for i, raw in enumerate(raw_pages) if page_is_garbled(raw)]
     repaired = dropped = 0
+    dropped_pages: set[int] = set()
     if garbled:
         alt = alt_pages()
         for i in garbled:
@@ -1381,6 +1466,7 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
             else:
                 raw_pages[i] = ""
                 dropped += 1
+                dropped_pages.add(i)
             recut_pages.discard(i)
             unordered_pages.discard(i)
 
@@ -1440,6 +1526,30 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
         if text.strip():
             chunks.append(f"<!-- p. {n} -->\n\n{text.strip()}")
 
+    # **Three causes, not two.** A page absent from the body was discarded as
+    # unreadable, or carries images and no text, or is genuinely empty -- and
+    # until 0.71.0 all three left the identical trace, a gap in the page
+    # markers with nothing anywhere saying which. Measured over the live
+    # mirror, 59 extracts (2.0%) are missing at least one page, 160 pages in
+    # all, and not one of them says so. The remedies differ: a discarded page
+    # is a LOSS and the text existed; an image-only page lost nothing and is
+    # the one a reader must render; an empty page needs nothing.
+    #
+    # `dropped` takes precedence over `image-only` where a page is both: what
+    # matters there is that readable text was thrown away, not that a figure
+    # sits beside it.
+    present = {n for n, raw in enumerate(raw_pages, 1) if clean_page_text(raw).strip()}
+    absent: dict[str, list[int]] = {"dropped": [], "image-only": [], "blank": []}
+    for n in range(1, pages + 1):
+        if n in present:
+            continue
+        if n - 1 in dropped_pages:
+            absent["dropped"].append(n)
+        elif n - 1 < len(has_image) and has_image[n - 1]:
+            absent["image-only"].append(n)
+        else:
+            absent["blank"].append(n)
+
     notes = []
     if repaired:
         notes.append(f"{repaired} garbled page(s) re-read with pdftotext")
@@ -1489,7 +1599,7 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
     # still lines, and the caller only ever sees the joined body.
     return ("\n\n".join(chunks), pages, chars, content_chars(raw_pages),
             page_text_fraction(raw_pages), "; ".join(notes), symbols, columns,
-            dropped)
+            dropped, absent)
 
 
 def require_ocr_stack() -> None:
@@ -2028,6 +2138,54 @@ def dropped_banner(key: str, dropped: int, pdf: str, where: str) -> str:
     )
 
 
+def absent_pages_banner(key: str, absent: dict, pdf: str, where: str) -> str:
+    """The warning above an extract that is missing whole pages.
+
+    Two causes earn it and they need different sentences. A **discarded**
+    page had a text layer this run could not read, so text that exists in the
+    PDF is not in this file -- a loss. An **image-only** page never had text
+    to extract, so nothing was lost in extraction, but what the page SHOWS is
+    unreachable by any search of this file.
+
+    The second is the one that cost something real. `library` searched every
+    character of all 29 pages of `Fu2018Structure` for `696` and correctly
+    found none; page 11 assigns R696 as an HSQC cross-peak, and only
+    rendering it shows that. **A correct exhaustive search returned a wrong
+    negative**, which is this repo's oldest failure shape -- a probe that
+    cannot fail -- arriving where the missing data is not text at all.
+
+    A genuinely blank page gets no banner. Nothing is there and nothing is
+    to be done, and a warning that fires when nothing is wrong is the
+    minted-key alarm again.
+    """
+    def runs(ns):
+        return ", ".join(str(n) for n in ns)
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    said = []
+    if absent.get("dropped"):
+        d = absent["dropped"]
+        said.append(
+            f"> **{'Page' if len(d) == 1 else 'Pages'} {runs(d)}: text was "
+            f"DISCARDED.** The text layer there was unreadable — mostly "
+            f"non-alphanumeric characters — and the second reader could not "
+            f"recover it either, so the page is absent from the body below. "
+            f"**Text that exists in the PDF is not in this file.** Render it "
+            f"with {page}.")
+    if absent.get("image-only"):
+        o = absent["image-only"]
+        said.append(
+            f"> **{'Page' if len(o) == 1 else 'Pages'} {runs(o)}: image-only, "
+            f"no text layer.** Nothing was lost in extraction — there is no "
+            f"text on {'it' if len(o) == 1 else 'them'} to extract — but "
+            f"**whatever {'it shows' if len(o) == 1 else 'they show'} cannot "
+            f"be found by searching this file**, and a search that comes back "
+            f"empty has not ruled it out. A figure can carry a residue "
+            f"number, a value or a label that appears nowhere else in the "
+            f"paper. Render {'it' if len(o) == 1 else 'them'} with {page}.")
+    return "\n>\n".join(said)
+
+
 def splice_banner(key: str, spliced: int, pdf: str, where: str) -> str:
     """The warning above an extract with a page still read out of column order.
 
@@ -2066,7 +2224,7 @@ def clean_page_text(text: str) -> str:
 def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
                   ocr: bool = False, attachment: str = "", pdf: str = "zotero",
                   symbols: str = "", columns: tuple[int, int] = (0, 0),
-                  dropped: int = 0) -> str:
+                  dropped: int = 0, absent: dict | None = None) -> str:
     ids = doc.get("identifiers") or {}
     authors = "; ".join(
         f"{(p.get('last_name') or '').strip()}, {(p.get('first_name') or '').strip()}".strip(", ")
@@ -2184,6 +2342,23 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
             said.append(f"{spliced} page(s) read out of column order and NOT "
                         "repaired")
         front.append(f"columns: {'; '.join(said)}")
+    # THE PAGES THAT ARE NOT HERE, by cause and BY NUMBER. A gap in the page
+    # markers is the only other trace, and it cannot say which of three very
+    # different things happened. Numbers rather than a count, because a bare
+    # count sends the reader to the PDF to work out which page -- the rule
+    # this repo already wrote for `zotero_source`'s minted keys and then
+    # broke again for `reletter`'s refusals.
+    #
+    # Not written for an OCR extract: `--ocr` rasterises every page, so a
+    # page that had no text layer has text here and the classification
+    # describes a body that did not ship. Absent means NOT ASSESSED, never
+    # "no page is missing" -- the 2,960 extracts written before 0.71.0 have
+    # no line and 59 of them ARE missing pages.
+    absent = {} if ocr else (absent or {})
+    if any(absent.get(k) for k in ("dropped", "image-only", "blank")):
+        front.append("pages_absent: " + "; ".join(
+            f"{kind} {', '.join(str(n) for n in absent[kind])}"
+            for kind in ("dropped", "image-only", "blank") if absent.get(kind)))
     front += [
         "---",
         "",
@@ -2276,6 +2451,10 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # character, it is only harder to see.
     if dropped:
         front += [dropped_banner(key, dropped, pdf, where), ""]
+    # Stacks with the rest, and only the two causes that need a person. A
+    # blank page is recorded above and warned about nowhere.
+    if absent.get("dropped") or absent.get("image-only"):
+        front += [absent_pages_banner(key, absent, pdf, where), ""]
     if accents:
         front += [detached_accent_banner(key, accents, pdf, where), ""]
     check = ("check the PDF itself before quoting either" if pdf != "local"
@@ -2892,7 +3071,7 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                         continue
 
                     body, pages, chars, content, page_frac, garble, symbols, \
-                        columns, dropped = extract_pdf_text(data)
+                        columns, dropped, absent = extract_pdf_text(data)
                     from_ocr = False
                     # Thin by volume, OR text on too few of its own pages. The
                     # second catches a scan whose cover page carries the whole
@@ -3026,7 +3205,7 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                       else "zotero"),
                                                  symbols=symbols,
                                                  columns=columns,
-                                                 dropped=dropped)
+                                                 dropped=dropped, absent=absent)
                         # Belt and braces. clean_page_text has already stripped
                         # these per page; if any reach here, something built text
                         # by another route and the extract would be invisible to

@@ -2625,6 +2625,112 @@ on every one of those runs and was never looked at.
 are right: `grep -c` counts LINES and the regex counted OCCURRENCES. The
 same two readings of one quantity that `read_folio` was built to end.
 
+## A dropped page, a figure page and an empty page left the same trace
+
+`library` filed a one-page false positive on 2026-12-22 and it opened two
+defects, the second much wider than the first.
+
+**The heuristic.** `Fritschi2023Indoline-2` page 2 is the supporting
+information's table of contents: 85.3% periods, 14.7% alphanumeric, so
+`page_is_garbled` fired and the page was discarded. It is not image-only --
+pdftotext reads 2,304 characters from it. **A dot leader is the thing that
+most resembles a broken font encoding to a test that only counts character
+classes**, and the gate had no defense against it.
+
+The fix is `collapse_leaders`, and the reason it is safe is that **variety
+is what separates the two populations, not volume**: a broken encoding
+returns MANY different punctuation characters and has few long runs of one,
+while a leader is one character repeated. Collapsing each run of 3+
+identical non-alphanumerics to one puts the TOC at 0.93 alnum and leaves the
+soup page at 0.111. **The change is monotone -- it can only ever un-flag a
+page, never flag a new one** -- which is what makes its blast radius
+provable rather than estimated.
+
+Three things in it were wrong first and are worth keeping:
+
+- **The predicate is the complement of what `alnum_share` counts**, not a
+  regex class. `\w` contains the underscore, so `[^\w\s]` leaves a rule of
+  underscores uncollapsed while the share still scores every one against
+  the page -- the one combination that cannot be right.
+- **Length from the real page, share from the collapsed one.** Taking both
+  from the collapsed text let a genuinely garbled page escape by being
+  padded with a dot run: it fell under `GARBLE_MIN_CHARS` and was never
+  judged at all.
+- **A share over a handful of characters means nothing.** A page that is one
+  long rule collapses to a single character whose share is 0.0, and was then
+  called garbled on no evidence. `LEADER_JUDGE_MIN` keeps it, and the page
+  is reported as blank instead, which is what it is.
+
+And the docstring said "collapse to one" while the loop left two. That is
+`choose_attachment` in miniature, caught by a test rather than by a reader.
+
+### The wider defect: three causes, one trace
+
+A page absent from the body was **discarded**, or is **image-only**, or is
+**blank** -- and all three showed up as nothing but a gap in the page
+markers. Measured over the live mirror, **59 extracts (2.0%) are missing at
+least one page, 160 pages in all**, and not one of them said so. From
+`state.json`, 45 of those pages were discarded and the rest had no text to
+take.
+
+The note existed the whole time -- `extract_pdf_text` builds "N garbled
+page(s) dropped" -- but it went only to `state.json` and the run report.
+**The one artifact that outlives the PDF was the one place the fact was
+absent.**
+
+**`library` supplied the distinction that makes the banner worth printing**,
+and it is better than the two-way split this session proposed. `pdfimages`
+separates a discarded page from a figure page, and the remedies differ:
+*"page 11 is image-only" sends a reader to look; "page 11 missing" does
+not.* Their case is the sharp one. `Fu2018Structure` has 8 image-only pages;
+the string `696` is on none of its 29 text layers, checked page by page; and
+page 11 assigns R696 as an HSQC cross-peak when rendered at 900 dpi. **A
+correct, exhaustive search of every character the mirror holds returned a
+wrong negative** -- this repo's oldest failure shape, arriving where the
+missing data is not text at all.
+
+So `pages_absent:` names the pages BY NUMBER under three headings, the
+banner is printed only for the two that need a person, and a blank page gets
+none -- a warning that fires when nothing is wrong is the minted-key alarm.
+PyMuPDF answers the image question while the document is already open, so
+there is no new dependency and no second reader.
+
+### The re-extraction, and what it is NOT safe to assume
+
+Cameron approved the `EXTRACT_RULES` bump through `library` on 2026-12-22.
+Two things about running it, both measured rather than reasoned:
+
+**It must be bounded with `--only`, and the bound is provable.** Because the
+heuristic change is monotone, the only extracts whose body can move are
+those where the garble path actually fired. `state.json` names them: **35
+distinct extracts** (26 with a dropped page, 21 with a page re-read by
+pdftotext, overlapping), listed in
+`~/.local/state/fleet/drops/garble-path-extracts-20261222.txt`. No other
+file can change, so `--reassess --only <those 35>` is complete, not a
+sample. Over the 280 cached PDFs -- 3,520 pages -- exactly **one** page
+flips: `Lee2024Optimization-2` page 2, 0.148 alnum to 0.821.
+
+**Bodies will NOT come back byte-stable, and the extractor is not why.**
+All 35 carry `rules: 5`, and nothing in `extract_pdf_text`'s text path has
+changed since 0.61.0 set that -- the diff since touches
+`harvest_attachments`, `text_document` and one regex. So the extractor
+would reproduce every unaffected page exactly.
+
+What moves them is that **a re-extraction regenerates the body from the PDF
+and therefore reverts every post-extraction sweep.** `text_document` never
+writes `repaired:`; only the sweeps do. **15 of the 35 carry that line**,
+and 1,787 extracts carry it library-wide -- which is the argument against
+ever running an unbounded `--reassess` again. The remedy is to re-run
+`recompose.py`, `respace.py` and `reletter.py` with `--only` on the same
+list immediately afterwards; all three are idempotent and all three take
+the flag.
+
+Expect 7 `source: extract` citations files to go stale and 2 findings
+records to need a look -- `Lee2024Optimization-2` and `Tu2015Phenylene`.
+`Lee2024Optimization-2` is both the one measured flip and one of the two
+findings records, which is not a coincidence: it is an SI, and SIs are
+where both tables of contents and quoted figures live.
+
 ## A guard that fires on emptiness cannot see a sliver
 
 0.62.0's library-wide `--reassess` **destroyed ten OCR'd extracts and

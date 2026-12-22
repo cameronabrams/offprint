@@ -442,7 +442,7 @@ def main():
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    body, pages, chars, content, _pf, note, _sym, _col, _dr = \
+    body, pages, chars, content, _pf, note, _sym, _col, _dr, _ab = \
         mm.extract_pdf_text(pdf_bytes)
     check(pages == 2, f"page count read ({pages})")
     check("<!-- p. 1 -->" in body and "<!-- p. 2 -->" in body, "page markers emitted")
@@ -451,7 +451,7 @@ def main():
 
     scan = pymupdf.open()
     scan.new_page()  # a page with no text layer, as a scan would be
-    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _, _ = \
+    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _, _, _ab = \
         mm.extract_pdf_text(scan.tobytes())
     scan.close()
     check(empty_chars < mm.MIN_CHARS_PER_PAGE * max(empty_pages, 1),
@@ -466,7 +466,7 @@ def main():
     for _ in range(29):
         page = stamped.new_page()
         page.insert_text((72, 72), stamp, fontsize=9)
-    st_body, st_pages, st_chars, st_content, st_frac, _, _, _, _ = \
+    st_body, st_pages, st_chars, st_content, st_frac, _, _, _, _, _ab = \
         mm.extract_pdf_text(stamped.tobytes())
     stamped.close()
     check(st_chars >= mm.MIN_CHARS_PER_PAGE * st_pages,
@@ -482,7 +482,7 @@ def main():
         page.insert_textbox(pymupdf.Rect(72, 90, 420, 700),
                             (f"Section {n} discusses the integrator in detail. " * 12),
                             fontsize=9)
-    r_body, r_pages, r_chars, r_content, r_frac, _, _, _, _ = \
+    r_body, r_pages, r_chars, r_content, r_frac, _, _, _, _, _ab = \
         mm.extract_pdf_text(real.tobytes())
     real.close()
     check(r_content > mm.MIN_CHARS_PER_PAGE * r_pages,
@@ -519,17 +519,17 @@ def main():
     pymupdf.Page.get_text = soup_page_two
     try:
         good = "The fallback read this page properly and at length. " * 10
-        b1, p1, c1, k1, _f1, n1, _s1, _c1, _d1 = mm.extract_pdf_text(
+        b1, p1, c1, k1, _f1, n1, _s1, _c1, _d1, _a1 = mm.extract_pdf_text(
             pdf_bytes, fallback=lambda d: ["", good])
         check("fallback read this page" in b1 and ",   , ," not in b1,
               "a garbled page is replaced by the fallback's reading")
         check("re-read with pdftotext" in n1, f"repair is noted ({n1!r})")
-        b2, p2, c2, k2, _f2, n2, _s2, _c2, _d2 = mm.extract_pdf_text(
+        b2, p2, c2, k2, _f2, n2, _s2, _c2, _d2, _a2 = mm.extract_pdf_text(
             pdf_bytes, fallback=lambda d: None)
         check("<!-- p. 2 -->" not in b2 and "<!-- p. 1 -->" in b2,
               "an unrepairable garbled page is dropped, marker and all")
         check("dropped" in n2, f"drop is noted ({n2!r})")
-        b3, *_, n3, _s3, _c3, _d3 = mm.extract_pdf_text(pdf_bytes,
+        b3, *_, n3, _s3, _c3, _d3, _a3 = mm.extract_pdf_text(pdf_bytes,
                                                       fallback=lambda d: ["", soup])
         check("<!-- p. 2 -->" not in b3 and "dropped" in n3,
               "a fallback that is garbled too does not rescue the page")
@@ -636,7 +636,7 @@ def main():
         cp.insert_text((60, 110 + 14 * i), LEFT[i], fontsize=9)
         cp.insert_text((320, 110 + 14 * i), RIGHT[i], fontsize=9)
     col_bytes = col.tobytes(); col.close()
-    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols, _cd = \
+    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols, _cd, _ab = \
         mm.extract_pdf_text(col_bytes)
     check("feed is preheated" in cbody and "Transport limitations" in cbody,
           "the interleaved PDF still carries all its text")
@@ -719,7 +719,7 @@ def main():
                                "ligated the \x01-carboxylate and the \x02-amino group")
     sym_bytes = sym.tobytes(); sym.close()
     tt_good = ["ligated the ␤-carboxylate and the ⑀-amino group"]
-    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco, _sdr = mm.extract_pdf_text(
+    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco, _sdr, _sab = mm.extract_pdf_text(
         sym_bytes, fallback=lambda d: tt_good)
     check("β-carboxylate" in sb and "ε-amino" in sb,
           "a Symbol-font page is re-read and its Greek restored end to end")
@@ -727,12 +727,12 @@ def main():
     check(ssym == "", "with no symbols: line when everything was identified")
 
     tt_left = ["ligated the ␤-carboxylate and the ␮-amino group"]
-    *_r, lsym, _lco, _ldr = mm.extract_pdf_text(sym_bytes,
+    *_r, lsym, _lco, _ldr, _lab = mm.extract_pdf_text(sym_bytes,
                                                 fallback=lambda d: tt_left)
     check(lsym == "1 unidentified (U+242E)",
           f"a leftover codepoint is named in the front-matter value ({lsym!r})")
 
-    *_r2, nsym, _nco, ndr = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
+    *_r2, nsym, _nco, ndr, _nab = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
     check("dropped" in nsym and "no second reader available" in nsym,
           f"and with no pdftotext the loss is STATED rather than silent ({nsym!r})")
     check(ndr == 2,
@@ -767,7 +767,7 @@ def main():
                                "average tilt angles of 18\x03 and 5\x03 overall")
     deg_bytes = deg.tobytes(); deg.close()
     spliced = ["angles of 18 and 5 average tilt overall"]     # pdftotext's order
-    dbody, *_dr, dsym, _dco, ddr = mm.extract_pdf_text(
+    dbody, *_dr, dsym, _dco, ddr, _dab = mm.extract_pdf_text(
         deg_bytes, fallback=lambda d: spliced)
     check("average tilt angles of 18 and 5 overall" in dbody,
           "PyMuPDF's reading stands when the re-read recovers nothing")
@@ -784,7 +784,7 @@ def main():
     broke.new_page().insert_text((72, 100), "\x01\x01\x01\x01\x01\x01\x01\x01A\x01\x01")
     broke_bytes = broke.tobytes(); broke.close()
     real = ["the real text of this page, which PyMuPDF could not read at all"]
-    bbody, *_br, bsym, _bco, bdr = mm.extract_pdf_text(
+    bbody, *_br, bsym, _bco, bdr, _bab = mm.extract_pdf_text(
         broke_bytes, fallback=lambda d: real)
     check("the real text of this page" in bbody,
           "an UNREADABLE page is still replaced, though nothing was recovered")
@@ -808,7 +808,7 @@ def main():
 
     # The control direction: an ordinary page must not reach pdftotext at all.
     asked = []
-    plain_body, *_pr, plain_sym, _pco, _pdr = mm.extract_pdf_text(
+    plain_body, *_pr, plain_sym, _pco, _pdr, _pab = mm.extract_pdf_text(
         pdf_bytes, fallback=lambda d: (asked.append(1), ["", ""])[1])
     check(plain_sym == "" and not asked,
           "a page with no control character is never re-read, and gets no line")
@@ -4609,7 +4609,7 @@ def main():
                               "prohibited.", fontsize=8)
     sliver_bytes = sliver.tobytes()
     sliver.close()
-    _sl_body, _sl_pages, _sl_chars, sl_content, _a, _b, _c, _d, _e = \
+    _sl_body, _sl_pages, _sl_chars, sl_content, _a, _b, _c, _d, _e, _ab = \
         mm.extract_pdf_text(sliver_bytes)
     check(sl_content > mm.MIN_CHARS_PER_PAGE * max(_sl_pages, 1),
           f"the sliver CLEARS the no-text threshold, as the real ones did "
@@ -6906,6 +6906,95 @@ def main():
           "SOFT HYPHEN and PARAGRAPH SEPARATOR are named in UNTOUCHED -- the "
           "second was outside the Zs sweep the category was measured with, "
           "which is why that count was a floor")
+
+    print("\na dot leader is the thing that most resembles garbled text")
+    _toc = ("Table of Contents\n" + "\n".join(
+        f"Figure S{i}. Some caption here " + "." * 60 + f" S{i+3}"
+        for i in range(1, 12)))
+    _soup3 = ",   , , ?@ , :D; " * 30
+    check(not mm.page_is_garbled(_toc),
+          f"a table of contents is judged on its words, not its dots "
+          f"({mm.alnum_share(_toc):.2f} raw -> "
+          f"{mm.alnum_share(mm.collapse_leaders(_toc)):.2f} collapsed)")
+    check(mm.page_is_garbled(_soup3),
+          "and a broken font encoding still fires: its punctuation is VARIED, "
+          "so collapsing runs of one character barely touches it")
+    check(mm.page_is_garbled((",   , , ?@ , :D; " * 20) + "." * 200),
+          "a garbled page PADDED with a dot run still fires -- the length "
+          "test reads the real page, so collapsing cannot drop it under "
+          "GARBLE_MIN_CHARS and out of being judged at all")
+    check(not mm.page_is_garbled("_" * 400),
+          "a page that is one long rule is NOT called garbled: collapsing "
+          "leaves one character and a share over a handful means nothing, so "
+          "it is kept and reported as blank instead")
+    check(mm.collapse_leaders("a....b___c---d") == "a.b_c-d"
+          and mm.collapse_leaders("a..b") == "a..b",
+          "runs of 3+ collapse and a run of 2 does not; the predicate is the "
+          "complement of what alnum_share counts, so `_` collapses even "
+          "though a `[^\\w\\s]` class would have missed it")
+    check(not mm.page_is_garbled(
+              "This is an ordinary paragraph of running prose. " * 20),
+          "ordinary prose is untouched by any of it")
+
+    print("\nthree causes for an absent page, and they need different words")
+    import pymupdf as _pmu
+    _d = _pmu.open()
+    _p1 = _d.new_page(); _p1.insert_text((72, 100), "Real text page one. " * 40)
+    _p2 = _d.new_page()
+    _px = _pmu.Pixmap(_pmu.csRGB, _pmu.IRect(0, 0, 80, 80))
+    _px.set_rect(_px.irect, (200, 30, 30))
+    _p2.insert_image(_pmu.Rect(80, 80, 300, 300), pixmap=_px)
+    _d.new_page()
+    _p4 = _d.new_page(); _p4.insert_text((72, 100), "More real text. " * 40)
+    _three = _d.tobytes(); _d.close()
+    _out = mm.extract_pdf_text(_three)
+    check(_out[9] == {"dropped": [], "image-only": [2], "blank": [3]},
+          f"a page with images and no text is image-only, an empty one is "
+          f"blank, and they are told apart ({_out[9]})")
+
+    _fm = mm.text_document({"title": "T", "id": "x"}, "Key", _out[0], _out[1],
+                           _out[2], symbols=_out[6], columns=_out[7],
+                           dropped=_out[8], absent=_out[9])
+    check("pages_absent: image-only 2; blank 3" in _fm,
+          "the front matter names the page NUMBERS and the cause, not a count")
+    check("image-only, no text layer" in _fm and "Render" in _fm,
+          "an image-only page earns a banner that sends the reader to render "
+          "it -- `library`'s point: Fu2018Structure names R696 only in a "
+          "figure, so a correct search of every character we hold said no")
+    check("DISCARDED" not in _fm,
+          "...and a blank page earns no banner at all: nothing is there and "
+          "a warning that fires when nothing is wrong is the minted-key alarm")
+
+    # A dropped page is the third cause and the one that is a LOSS.
+    _soup = ",   , , ?@ , :D; " * 30
+    _saved_gt = _pmu.Page.get_text
+
+    def _soup_p2(self, *aa, **kw):
+        if self.number == 1 and (not aa or aa[0] in ("text", "words")):
+            return _soup if (not aa or aa[0] == "text") else []
+        return _saved_gt(self, *aa, **kw)
+    _pmu.Page.get_text = _soup_p2
+    try:
+        _o2 = mm.extract_pdf_text(_three, fallback=lambda d: None)
+        _fm2 = mm.text_document({"title": "T", "id": "x"}, "Key", _o2[0],
+                                _o2[1], _o2[2], symbols=_o2[6],
+                                columns=_o2[7], dropped=_o2[8], absent=_o2[9])
+        check(_o2[9]["dropped"] == [2] and 2 not in _o2[9]["image-only"],
+              f"a page discarded as garbled is reported as DROPPED even "
+              f"though it also carries an image -- what matters is that "
+              f"readable text was thrown away ({_o2[9]})")
+        check("text was DISCARDED" in _fm2 and "not in this file" in _fm2,
+              "and its banner says text existed and is gone, which the "
+              "image-only wording must not say")
+    finally:
+        _pmu.Page.get_text = _saved_gt
+
+    _fmo = mm.text_document({"title": "T", "id": "x"}, "Key", _out[0], _out[1],
+                            _out[2], ocr=True, symbols=_out[6],
+                            columns=_out[7], dropped=_out[8], absent=_out[9])
+    check("pages_absent" not in _fmo,
+          "not written for an OCR extract: --ocr rasterises every page, so "
+          "the classification describes a body that did not ship")
 
     print("\nreletter.py: the glyph does not decide the letter, the file does")
     import reletter as rt

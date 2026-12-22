@@ -284,6 +284,31 @@ slot.
 it off the page** — `get_pdf.py <citekey>`. Quoting one from the text is how a
 wrong value gets into a manuscript looking entirely plausible.
 
+### `pages_absent:`
+
+A gap in the page markers — `<!-- p. 1 -->` then `<!-- p. 3 -->` — has three
+very different causes, and until 0.71.0 they left the identical trace.
+This line says which, **by page number**:
+
+    pages_absent: dropped 2; image-only 11, 13, 15; blank 29
+
+- **dropped** — the page had a text layer this run could not read, and
+  neither could the second reader, so it was discarded. **Text that is in
+  the PDF is not in this file.** A loss; render the page.
+- **image-only** — the page carries images and no text at all. Nothing was
+  lost in extraction, but **whatever the page shows cannot be found by
+  searching this file, and a search that comes back empty has not ruled it
+  out.** A figure can carry a residue number, a value or a label that
+  appears nowhere else in the paper — `Fu2018Structure` assigns R696 only in
+  a figure, and the string `696` is on none of its 29 text layers. Render
+  the page.
+- **blank** — nothing there. Nothing to do, and no banner.
+
+An **absent line means NOT ASSESSED**, never "no page is missing": every
+extract written before 0.71.0 lacks it, and 59 of them are missing at least
+one page. It is not written for an `ocr: true` extract, where every page was
+rasterised.
+
 ### `repaired:`
 
 An extract body is normally verbatim: whatever the extractor read off the
