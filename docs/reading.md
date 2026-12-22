@@ -341,6 +341,11 @@ accent repair: a stray diacritic in a scan is a misread glyph.
   and a one-letter run — `¯x` expands to `fix`, which is a word, and x-bar is
   what was meant.
 
+  Checking for leftover `®` or `¯` is a **body** question: the `repaired:`
+  clause names the substitution it undid, so it contains those characters
+  itself and a grep over whole files counts 72 of them that are not in any
+  paper.
+
 So if you are searching an extract that has **no** `repaired:` line, a word
 containing `fi`, `fl`, `ff`, `ffi` or `ffl` may still be stored with a
 ligature or a look-alike, and a European surname may still be broken. Search

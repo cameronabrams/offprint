@@ -2543,6 +2543,41 @@ the run's own counters.
 `Li2001Phage` goes `immunodeficiency` 0 -> 8 and `Abrams2010Large` comes out
 **byte-identical**, all 35 overbars intact.
 
+### It ran, and both verification alarms were the marker, not the data
+
+`library` ran it on 2026-12-22, exit 0, manifest first: 3,652 edits,
+**2,798 fi / 675 fl / 133 v / 46 ff**, body glyphs left exactly 2,470.
+`Li2001Phage` goes `immunodeficiency` 0 -> 8, `Andrianov2018Potential`
+0 -> 7, `Manz1999Flow` now reads `over` 25 times and `Rev.` 12. The 242
+untouched files came out byte-identical and the 46 differ only in
+`f i l v ® ¯`.
+
+**Both of their alarms were their own instruments, and the cause is worth
+more than either.** `repaired: Latin-1 ligature (®->fi, ¯->fl)` is a
+provenance marker built out of **the characters being repaired**, so the
+two obvious checks both lie:
+
+- **Hashing whole files said all 46 moved.** True and uninformative: the
+  clause itself holds `®`, `¯` and letters from `f i l v`, so a whole-file
+  hash cannot distinguish a body that changed from a preamble that gained a
+  line saying so.
+- **`grep -v '^repaired:'` said 186 moved.** That key is not this sweep's.
+  `recompose.py` and `respace.py` wrote it into 1,741 extracts, so
+  stripping the line by prefix removes it from files this sweep never
+  touched and makes them look edited.
+
+Measured here afterwards: body glyphs 2,470, whole-file glyphs **2,542**.
+So a residue grep run over whole files over-reports by 72 glyphs across 46
+files -- `symbolsweep.py`'s banner trap exactly, in a one-line marker
+rather than a banner, and the same remedy applies: **compute the verdict
+from `split_generated(raw)[1]`, never from the whole file, and never
+filter by a line prefix a different sweep also writes.**
+
+The clause keeps the glyphs anyway, because naming the substitution it
+undid is what makes the line worth reading. That is the `symbol_font:`
+trade: the warning quotes the characters it is about, and the cost is
+written down here instead of being engineered away.
+
 ### The summary read as a clean finish and the traceback was nine lines below it
 
 0.70.1 shipped a crash, and `library` refused to run it. `main()` bound the
