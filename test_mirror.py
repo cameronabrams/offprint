@@ -3681,8 +3681,62 @@ def main():
     ritem, rdropped = zp.doc_to_zotero(rdoc, report_tpl)
     check("volume" not in ritem and "publicationTitle" not in ritem,
           "a report is not given fields it does not have")
-    check(any("volume" in d for d in rdropped) and any("venue" in d for d in rdropped),
-          f"and both are reported as having nowhere to go ({rdropped})")
+    check(any("volume" in d for d in rdropped),
+          f"and a volume is reported as having nowhere to go ({rdropped})")
+    # 0.75.0. `library` filed a thesis whose university could not be stored:
+    # VENUE_FIELD had no `thesis` and no `report` -- the two types the
+    # grey-literature procedure EXISTS for -- so `source` fell through to the
+    # default `publicationTitle`, which neither type has.
+    check(ritem.get("institution") == "J. Chem. Theory Comput.",
+          f"a report's venue is its institution ({ritem.get('institution')})")
+    thesis_tpl = {"itemType": "thesis", "title": "", "creators": [], "date": "",
+                  "university": "", "place": "", "extra": ""}
+    titem, _td = zp.doc_to_zotero(
+        {"type": "thesis", "title": "A thesis", "authors": [],
+         "source": "Iowa State University"}, thesis_tpl)
+    check(titem.get("university") == "Iowa State University",
+          f"and a thesis's venue is its university ({titem.get('university')})")
+
+    # **The read path already knew and the write path did not.**
+    # `zotero_source` fills `institution` from `university or institution or
+    # assignee`, and `write_bibtex` turns it into `school` for a thesis -- so
+    # a university came DOWN from Zotero and nothing could put one UP.
+    iitem, _id = zp.doc_to_zotero(
+        {"type": "thesis", "title": "A thesis", "authors": [],
+         "institution": "Drexel University"}, thesis_tpl)
+    check(iitem.get("university") == "Drexel University",
+          f"the mirror's own `institution` field now round-trips "
+          f"({iitem.get('university')})")
+
+    # Both land on ONE Zotero field, so order would decide the answer. The
+    # first placed stands and the second is REPORTED -- never overwritten,
+    # because which one won would depend on the order of calls inside
+    # doc_to_zotero, which is not something a reader of the output could know.
+    citem, cdropped = zp.doc_to_zotero(
+        {"type": "thesis", "title": "A thesis", "authors": [],
+         "institution": "Drexel University", "source": "MS thesis, Iowa"},
+        thesis_tpl)
+    check(citem.get("university") == "Drexel University",
+          f"where both are given, `institution` is the more specific claim "
+          f"and wins ({citem.get('university')})")
+    check(any("already holds" in d and "MS thesis" in d for d in cdropped),
+          f"and the one that lost is reported, not silently overwritten "
+          f"({cdropped})")
+
+    # A type with no venue in the map must not INVENT one, and the message
+    # must name the map rather than the item type. The old default said
+    # "thesis has no publicationTitle" -- true about the type, misleading
+    # about the cause, because the venue had a home in `university` and
+    # nothing had looked. `library` lost a round to that sentence.
+    pat_tpl = {"itemType": "patent", "title": "", "creators": [], "date": "",
+               "assignee": "", "extra": ""}
+    xitem, xdropped = zp.doc_to_zotero(
+        {"type": "patent", "title": "A patent", "authors": [],
+         "source": "Some venue"}, pat_tpl)
+    check("publicationTitle" not in xitem,
+          "an unmapped type is not given a guessed publicationTitle")
+    check(any("no field was tried" in d for d in xdropped),
+          f"and the message says the MAP is what is missing ({xdropped})")
 
     # arXiv has no field of its own; Zotero's own translators use extra, which
     # is where zotero_source reads it back from.
@@ -4199,6 +4253,34 @@ def main():
                                           identifiers={"doi": "10.5555/long"}))
             check(spelled["identifiers"]["doi"] == "10.5555/long",
                   "a longhand identifiers block is not overwritten")
+
+            # A sidecar key nothing reads is NAMED. `library` wrote "doi" and
+            # it was dropped on the way to `identifiers`; they wrote
+            # "institution" and nothing read it. Both were reasonable keys,
+            # both vanished without a word, and both were found by a person
+            # noticing an absence in the finished record. A sidecar is
+            # hand-written, so a plausible-but-unread key is the NORMAL
+            # failure here, and the dry run is the only place to catch it.
+            unread = zi.unread_sidecar_keys(
+                dict(sidecar, institution="Iowa State", note="a reminder",
+                     titel="a typo"))
+            check(unread == ["note", "titel"],
+                  f"an unread sidecar key is named, and `institution` is no "
+                  f"longer one of them ({unread})")
+            check(zi.unread_sidecar_keys(sidecar) == [],
+                  "and a sidecar of only known keys reports nothing")
+
+            # The dry run must SHOW a venue it placed. `library`'s report
+            # read `venue : (none)` over a thesis -- correct then, and the
+            # report disagreeing with the item it describes now.
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                zi.describe_item({"itemType": "thesis", "title": "A thesis",
+                                  "university": "Iowa State University"}, [])
+            check("Iowa State University" in buf.getvalue(),
+                  f"a dry run shows a thesis's university as its venue "
+                  f"({buf.getvalue()!r})")
         finally:
             zi.item_template = _real_tmpl
 

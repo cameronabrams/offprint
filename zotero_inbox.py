@@ -240,8 +240,13 @@ def describe_item(item: dict, dropped: list, indent: str = "      ") -> None:
     print(f"{indent}itemType : {item.get('itemType', '')}")
     print(f"{indent}title    : {item.get('title', '')[:76]}")
     print(f"{indent}creators : {creators[:76] or '(none)'}")
+    # `university` and `institution` are in this list because 0.75.0 made
+    # them reachable. A dry run that printed `venue : (none)` over a value
+    # the item actually carries is the report disagreeing with the thing it
+    # reports on, and a dry run is read precisely to decide whether to send.
     venue = next((item[f] for f in ("publicationTitle", "bookTitle",
-                                    "proceedingsTitle", "repository")
+                                    "proceedingsTitle", "repository",
+                                    "university", "institution")
                   if item.get(f)), "")
     print(f"{indent}venue    : {venue[:76] or '(none)'}")
     print(f"{indent}date     : {item.get('date', '(none)')}   "
@@ -320,6 +325,35 @@ def sidecar_doc(side: dict) -> dict:
     if ids:
         doc["identifiers"] = ids
     return doc
+
+
+# Every top-level key anything downstream of a sidecar reads: `doc_to_zotero`
+# plus the shorthand identifiers `sidecar_doc` lifts into `identifiers`.
+SIDECAR_KEYS = frozenset(SIDECAR_IDS) | {
+    "type", "title", "authors", "year", "source", "institution", "publisher",
+    "city", "volume", "issue", "pages", "abstract", "identifiers"}
+
+
+def unread_sidecar_keys(side: dict) -> list:
+    """Top-level sidecar keys nothing downstream will ever look at.
+
+    **Reported rather than ignored, because this has now cost two rounds in
+    one day.** `library` wrote `"doi"` and it was dropped on the way to
+    `identifiers`; they wrote `"institution"` and nothing read it. Both were
+    reasonable keys to write, both vanished without a word, and both were
+    found by a person noticing an absence in the finished record rather than
+    by anything the run said.
+
+    A sidecar is hand-written, so a plausible-but-unread key is the normal
+    failure, not an exotic one -- and the dry run is the only place anyone
+    could catch it. This is `doc_to_zotero`'s `dropped` list one step
+    earlier: that one names a value with no field, and this names a value
+    nothing even carries that far.
+
+    It does not refuse. A key nobody reads harms nothing by being there, and
+    a sidecar is also somewhere a person may reasonably keep a note.
+    """
+    return sorted(k for k in side if k not in SIDECAR_KEYS)
 
 
 def plan_one(out: Path, path: Path, forced_key: str, forced_item: str,
@@ -740,7 +774,12 @@ def main() -> int:
                 item, dropped = (record_from_doc(plan["create_doc"])
                                  if plan.get("create_doc")
                                  else record_for(plan["create"]))
-                describe_item(item, dropped)
+                unread = (unread_sidecar_keys(plan["create_doc"])
+                          if plan.get("create_doc") else [])
+                describe_item(item, dropped + [
+                    f"{k}={plan['create_doc'][k]!r} (nothing in the sidecar "
+                    f"format reads a {k!r}, so it was never carried)"
+                    for k in unread])
                 if not args.yes:
                     filed += 1
                     created += 1

@@ -3361,6 +3361,77 @@ value that never reaches the function is not one it declined to place.
 code and the same drop, so they are closed at the same time rather than
 waiting for someone to hit each one in turn.
 
+### The field the read path knew about and the write path did not
+
+`library` filed the Lio thesis under the new path the same afternoon. The
+record created correctly and **its university could not be stored**:
+
+    itemType : thesis
+    venue    : (none)
+    ! nowhere to put venue='MS thesis, ... Iowa State University ...'
+      (thesis has no publicationTitle)
+
+`VENUE_FIELD` had eight entries and no `thesis` and no `report` -- **the two
+types the grey-literature procedure exists for.** `source` fell through to a
+default of `publicationTitle`, which neither type has, so the one field
+`<out>/CLAUDE.md` tells a writer to put the identifying string in was the
+one field that could not land on either of the two commonest cases.
+
+**The asymmetry is what makes it unambiguous, and `library` led with it.**
+`zotero_source` fills the mirror's `institution` from `university or
+institution or assignee`, and `write_bibtex` turns it into `school` for a
+thesis and `institution` for a report. So a thesis's university came DOWN
+from Zotero into `library.bib` and nothing could put one UP -- and
+`doc_to_zotero` never read `doc["institution"]` at all, so **the mirror's
+own document shape had a field its only writer could not write.** A field
+that works nowhere gets noticed; a round trip broken in one direction does
+not. `zotero_edit.py` has documented the mapping in words since it was
+written.
+
+0.75.0 adds both types to `VENUE_FIELD` and an `INSTITUTION_FIELD` that is
+the read path's three fields in the same order of preference, written the
+other way round.
+
+**The misleading message is the part worth keeping.** *"thesis has no
+publicationTitle"* is TRUE about the item type and wrong about the cause:
+the venue had a home in `university` and nothing had looked. A sentence
+that names a real property of the thing in front of you reads as settled,
+which is why it cost a round -- the same family as the `no-text` message
+asserting a scan, except this one's stated fact was correct. So the default
+to `publicationTitle` is gone: an unmapped type reports *"nothing maps this
+onto a patent, so no field was tried"*, which names the map.
+
+**`put` no longer overwrites a placed value in silence.** On a thesis both
+`source` and `institution` land on `university`, so the answer would have
+depended on the order of calls inside `doc_to_zotero` -- not something a
+reader of the output could know. The first stands, `institution` goes first
+because "who issued it" is the more specific claim, and the loser is
+reported the way a value with no field at all is.
+
+**And an unread sidecar key is now NAMED.** This cost two rounds in one
+day: `library` wrote `"doi"` and it was dropped on the way to
+`identifiers`; they wrote `"institution"` and nothing read it. Both were
+reasonable keys to write, both vanished without a word, and both were found
+by a person noticing an absence in a finished record rather than by
+anything the run said. A sidecar is hand-written, so a plausible-but-unread
+key is the NORMAL failure here and the dry run is the only place to catch
+it. It reports and does not refuse: a key nobody reads harms nothing, and a
+sidecar is somewhere a person may reasonably keep a note.
+
+**The dry run shows the venue it placed.** `describe_item` read a fixed
+tuple of four fields, so a university would have been stored and printed as
+`venue : (none)` -- the report disagreeing with the item it describes, in
+the output someone reads to decide whether to send.
+
+**What is NOT fixed, deliberately.** `from_doi` sets `publisher` for a
+thesis or report, and Zotero's thesis type has no `publisher` field, so it
+is reported as dropped. Routing it to `university` would usually be right
+and is still a guess, and the honest report is cheap. `keywords` and
+`websites` are in the mirror's document shape and `doc_to_zotero` ignores
+both -- the same one-directional round trip as `institution`, not closed
+here because nothing has asked for it; they are now named rather than
+silent when they appear in a sidecar.
+
 ## An approval is for a list, never for a directory
 
 `--yes` has always meant "do the run I just read". Over `<out>/inbox/` that

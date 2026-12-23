@@ -91,6 +91,30 @@ VENUE_FIELD = {
     "conferencePaper": "proceedingsTitle",
     "preprint": "repository",
     "webpage": "websiteTitle",
+    # `library`, 2026-12-23: these two were missing, and they are the two the
+    # grey-literature sidecar procedure EXISTS for. `<out>/CLAUDE.md` tells
+    # the writer to put the identifying string in `source` because there is
+    # no identifier field for a DTIC report or a thesis and it is what
+    # somebody needs to find the thing again -- and `source` was the one
+    # field that could not land on either type.
+    "thesis": "university",
+    "report": "institution",
+}
+
+# The mirror's own `institution` field, which `zotero_source` fills from
+# `university or institution or assignee`. Same three fields, same order of
+# preference, written the other way round.
+#
+# **The read path knew and the write path did not.** A thesis's university
+# came DOWN from Zotero into `library.bib` as `school` and nothing could put
+# one UP -- `doc_to_zotero` never looked at `doc["institution"]` at all, so
+# the mirror's document shape had a field its only writer could not write.
+# That is the round trip broken in one direction, which is harder to see
+# than a field that works nowhere.
+INSTITUTION_FIELD = {
+    "thesis": "university",
+    "report": "institution",
+    "patent": "assignee",
 }
 
 
@@ -145,10 +169,25 @@ def doc_to_zotero(doc: dict, template: dict) -> tuple[dict, list]:
         if isinstance(value, str):
             value = html.unescape(value)
         if field in template:
-            item[field] = value
+            # Two sources can land on ONE Zotero field: on a thesis both
+            # `source` and `institution` map to `university`. Overwriting
+            # would make the output depend on the order of the calls below,
+            # which is not something a reader could know. The first value
+            # placed stands and the second is REPORTED, the way a value with
+            # no field at all is.
+            if field in item and item[field] != value:
+                dropped.append(f"{label or field}={value!r} ({item_type}'s "
+                               f"{field} already holds {item[field]!r})")
+            else:
+                item[field] = value
         else:
-            dropped.append(f"{label or field}={value!r} ({item_type} has no "
-                           f"{field})")
+            if not field:
+                dropped.append(f"{label or 'value'}={value!r} (nothing maps "
+                               f"this onto a {item_type}, so no field was "
+                               f"tried)")
+            else:
+                dropped.append(f"{label or field}={value!r} ({item_type} has "
+                               f"no {field})")
 
     put("title", (doc.get("title") or "").strip())
     creators = [{"creatorType": "author",
@@ -160,9 +199,25 @@ def doc_to_zotero(doc: dict, template: dict) -> tuple[dict, list]:
         item["creators"] = creators
     if doc.get("year"):
         put("date", str(doc["year"]))
+    # `institution` goes FIRST, because where the two collide it is the more
+    # specific claim: `source` is "where this appeared" and `institution` is
+    # "who issued it", and on a thesis Zotero has one field for both.
+    inst = (doc.get("institution") or "").strip()
+    if inst:
+        put(INSTITUTION_FIELD.get(item_type, ""), inst, "institution")
     venue = (doc.get("source") or "").strip()
     if venue:
-        put(VENUE_FIELD.get(item_type, "publicationTitle"), venue, "venue")
+        # **No default to `publicationTitle`.** It used to fall through to
+        # that for any unmapped type, and on a thesis the result was
+        # `nowhere to put venue=... (thesis has no publicationTitle)` -- true
+        # about the type, and misleading about the cause, because the venue
+        # had a home in `university` and the map simply had no entry. A
+        # message that names a real property of the item type reads as
+        # settled. `library` lost a round to it.
+        #
+        # An empty field name is not in any template, so it reports rather
+        # than placing, and the message says the map is what is missing.
+        put(VENUE_FIELD.get(item_type, ""), venue, "venue")
     for src, dst in (("publisher", "publisher"), ("city", "place"),
                      ("volume", "volume"), ("issue", "issue"),
                      ("pages", "pages"), ("abstract", "abstractNote")):
