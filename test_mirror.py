@@ -442,7 +442,7 @@ def main():
     pdf_bytes = doc.tobytes()
     doc.close()
 
-    body, pages, chars, content, _pf, note, _sym, _col, _dr, _ab = \
+    body, pages, chars, content, _pf, note, _sym, _col, _dr, _ab, _rot = \
         mm.extract_pdf_text(pdf_bytes)
     check(pages == 2, f"page count read ({pages})")
     check("<!-- p. 1 -->" in body and "<!-- p. 2 -->" in body, "page markers emitted")
@@ -451,7 +451,7 @@ def main():
 
     scan = pymupdf.open()
     scan.new_page()  # a page with no text layer, as a scan would be
-    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _, _, _ab = \
+    empty_body, empty_pages, empty_chars, empty_content, _pf2, _, _, _, _, _ab, _rot = \
         mm.extract_pdf_text(scan.tobytes())
     scan.close()
     check(empty_chars < mm.MIN_CHARS_PER_PAGE * max(empty_pages, 1),
@@ -466,7 +466,7 @@ def main():
     for _ in range(29):
         page = stamped.new_page()
         page.insert_text((72, 72), stamp, fontsize=9)
-    st_body, st_pages, st_chars, st_content, st_frac, _, _, _, _, _ab = \
+    st_body, st_pages, st_chars, st_content, st_frac, _, _, _, _, _ab, _rot = \
         mm.extract_pdf_text(stamped.tobytes())
     stamped.close()
     check(st_chars >= mm.MIN_CHARS_PER_PAGE * st_pages,
@@ -482,7 +482,7 @@ def main():
         page.insert_textbox(pymupdf.Rect(72, 90, 420, 700),
                             (f"Section {n} discusses the integrator in detail. " * 12),
                             fontsize=9)
-    r_body, r_pages, r_chars, r_content, r_frac, _, _, _, _, _ab = \
+    r_body, r_pages, r_chars, r_content, r_frac, _, _, _, _, _ab, _rot = \
         mm.extract_pdf_text(real.tobytes())
     real.close()
     check(r_content > mm.MIN_CHARS_PER_PAGE * r_pages,
@@ -519,17 +519,17 @@ def main():
     pymupdf.Page.get_text = soup_page_two
     try:
         good = "The fallback read this page properly and at length. " * 10
-        b1, p1, c1, k1, _f1, n1, _s1, _c1, _d1, _a1 = mm.extract_pdf_text(
+        b1, p1, c1, k1, _f1, n1, _s1, _c1, _d1, _a1, _rot = mm.extract_pdf_text(
             pdf_bytes, fallback=lambda d: ["", good])
         check("fallback read this page" in b1 and ",   , ," not in b1,
               "a garbled page is replaced by the fallback's reading")
         check("re-read with pdftotext" in n1, f"repair is noted ({n1!r})")
-        b2, p2, c2, k2, _f2, n2, _s2, _c2, _d2, _a2 = mm.extract_pdf_text(
+        b2, p2, c2, k2, _f2, n2, _s2, _c2, _d2, _a2, _rot = mm.extract_pdf_text(
             pdf_bytes, fallback=lambda d: None)
         check("<!-- p. 2 -->" not in b2 and "<!-- p. 1 -->" in b2,
               "an unrepairable garbled page is dropped, marker and all")
         check("dropped" in n2, f"drop is noted ({n2!r})")
-        b3, *_, n3, _s3, _c3, _d3, _a3 = mm.extract_pdf_text(pdf_bytes,
+        b3, *_, n3, _s3, _c3, _d3, _a3, _r3 = mm.extract_pdf_text(pdf_bytes,
                                                       fallback=lambda d: ["", soup])
         check("<!-- p. 2 -->" not in b3 and "dropped" in n3,
               "a fallback that is garbled too does not rescue the page")
@@ -636,7 +636,7 @@ def main():
         cp.insert_text((60, 110 + 14 * i), LEFT[i], fontsize=9)
         cp.insert_text((320, 110 + 14 * i), RIGHT[i], fontsize=9)
     col_bytes = col.tobytes(); col.close()
-    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols, _cd, _ab = \
+    cbody, _cp, _cc, _ck, _cf, _cn, _cs, ccols, _cd, _ab, _rot = \
         mm.extract_pdf_text(col_bytes)
     check("feed is preheated" in cbody and "Transport limitations" in cbody,
           "the interleaved PDF still carries all its text")
@@ -719,7 +719,7 @@ def main():
                                "ligated the \x01-carboxylate and the \x02-amino group")
     sym_bytes = sym.tobytes(); sym.close()
     tt_good = ["ligated the ␤-carboxylate and the ⑀-amino group"]
-    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco, _sdr, _sab = mm.extract_pdf_text(
+    sb, _sp, _sc, _sk, _sf, snote, ssym, _sco, _sdr, _sab, _rot = mm.extract_pdf_text(
         sym_bytes, fallback=lambda d: tt_good)
     check("β-carboxylate" in sb and "ε-amino" in sb,
           "a Symbol-font page is re-read and its Greek restored end to end")
@@ -727,12 +727,13 @@ def main():
     check(ssym == "", "with no symbols: line when everything was identified")
 
     tt_left = ["ligated the ␤-carboxylate and the ␮-amino group"]
-    *_r, lsym, _lco, _ldr, _lab = mm.extract_pdf_text(sym_bytes,
+    *_r, lsym, _lco, _ldr, _lab, _lro = mm.extract_pdf_text(sym_bytes,
                                                 fallback=lambda d: tt_left)
     check(lsym == "1 unidentified (U+242E)",
           f"a leftover codepoint is named in the front-matter value ({lsym!r})")
 
-    *_r2, nsym, _nco, ndr, _nab = mm.extract_pdf_text(sym_bytes, fallback=lambda d: None)
+    *_r2, nsym, _nco, ndr, _nab, _nro = mm.extract_pdf_text(
+        sym_bytes, fallback=lambda d: None)
     check("dropped" in nsym and "no second reader available" in nsym,
           f"and with no pdftotext the loss is STATED rather than silent ({nsym!r})")
     check(ndr == 2,
@@ -767,7 +768,7 @@ def main():
                                "average tilt angles of 18\x03 and 5\x03 overall")
     deg_bytes = deg.tobytes(); deg.close()
     spliced = ["angles of 18 and 5 average tilt overall"]     # pdftotext's order
-    dbody, *_dr, dsym, _dco, ddr, _dab = mm.extract_pdf_text(
+    dbody, *_dr, dsym, _dco, ddr, _dab, _dro = mm.extract_pdf_text(
         deg_bytes, fallback=lambda d: spliced)
     check("average tilt angles of 18 and 5 overall" in dbody,
           "PyMuPDF's reading stands when the re-read recovers nothing")
@@ -784,7 +785,7 @@ def main():
     broke.new_page().insert_text((72, 100), "\x01\x01\x01\x01\x01\x01\x01\x01A\x01\x01")
     broke_bytes = broke.tobytes(); broke.close()
     real = ["the real text of this page, which PyMuPDF could not read at all"]
-    bbody, *_br, bsym, _bco, bdr, _bab = mm.extract_pdf_text(
+    bbody, *_br, bsym, _bco, bdr, _bab, _bro = mm.extract_pdf_text(
         broke_bytes, fallback=lambda d: real)
     check("the real text of this page" in bbody,
           "an UNREADABLE page is still replaced, though nothing was recovered")
@@ -808,7 +809,7 @@ def main():
 
     # The control direction: an ordinary page must not reach pdftotext at all.
     asked = []
-    plain_body, *_pr, plain_sym, _pco, _pdr, _pab = mm.extract_pdf_text(
+    plain_body, *_pr, plain_sym, _pco, _pdr, _pab, _pro = mm.extract_pdf_text(
         pdf_bytes, fallback=lambda d: (asked.append(1), ["", ""])[1])
     check(plain_sym == "" and not asked,
           "a page with no control character is never re-read, and gets no line")
@@ -4609,7 +4610,7 @@ def main():
                               "prohibited.", fontsize=8)
     sliver_bytes = sliver.tobytes()
     sliver.close()
-    _sl_body, _sl_pages, _sl_chars, sl_content, _a, _b, _c, _d, _e, _ab = \
+    _sl_body, _sl_pages, _sl_chars, sl_content, _a, _b, _c, _d, _e, _ab, _rot = \
         mm.extract_pdf_text(sliver_bytes)
     check(sl_content > mm.MIN_CHARS_PER_PAGE * max(_sl_pages, 1),
           f"the sliver CLEARS the no-text threshold, as the real ones did "
@@ -6929,6 +6930,75 @@ def main():
           "SOFT HYPHEN and PARAGRAPH SEPARATOR are named in UNTOUCHED -- the "
           "second was outside the Zs sweep the category was measured with, "
           "which is why that count was a floor")
+
+    print("\nrotation is a document verdict, and one page is not a document")
+    import pymupdf as _pm
+    _prose = ("The structure of the membrane protein was determined to a "
+              "resolution of two angstroms, and the model was refined against "
+              "the data with restraints on the geometry of the backbone. "
+              "There is good agreement between the observed density and the "
+              "position of each side chain in the core of the protein. ") * 4
+
+    def _doc(nrot, nplain):
+        d = _pm.open()
+        for i in range(nrot + nplain):
+            pg = d.new_page()
+            t = mm._rotate(_prose, 7) if i < nrot else _prose
+            pg.insert_textbox(_pm.Rect(40, 40, 560, 760), t, fontsize=9)
+        b = d.tobytes(); d.close(); return b
+
+    _one = mm.extract_pdf_text(_doc(1, 4))
+    check(_one[10] is not None and _one[10]["kept"] == [1],
+          f"one rotated page in five is KEPT and recorded, not deleted -- "
+          f"36 real pages went this way before 0.72.0 ({_one[10]})")
+    check("<!-- p. 1 -->" in _one[0],
+          "...and the page is actually in the body, not merely recorded")
+    _all = mm.extract_pdf_text(_doc(4, 1))
+    check(_all[10] is None and "<!-- p. 1 -->" not in _all[0],
+          f"four of five rotated IS a document verdict, so they are dropped "
+          f"and nothing is recorded as kept ({_all[10]})")
+    check(_all[9]["dropped"] == [1, 2, 3, 4],
+          f"and they are reported as dropped pages by number ({_all[9]})")
+    check(mm.ROTATION_DOC_SHARE == 0.5,
+          "the threshold sits in a measured band: false positives reach 20.0% "
+          "of the pages eligible to fire, hand-rotated documents 75-100%")
+
+    # The two lists are lists of DIFFERENT things, and a file carrying three
+    # numbers in one and one in the other is correct, not inconsistent.
+    _fm = mm.text_document({"title": "T", "id": "x"}, "Key", "body", 20, 99,
+                           rotation={"kept": [3, 7, 12], "likely": [7]})
+    check("rotation: kept 3, 7, 12; likely 7" in _fm,
+          "the flag records EVERY firing and marks the subset worth a look")
+    check(_fm.count("Pages 3, 7, 12: the letters are shifted") == 0
+          and "Page 7: the letters are shifted" in _fm,
+          "the banner names ONLY the likely subset -- below the ratio the "
+          "base rate is ~100% false and a banner there is the minted-key alarm")
+    check("search of this file" in _fm and "quote" not in _fm.split(
+              "the letters are shifted")[1][:400],
+          "and it is addressed to a SEARCHER: a rotated page reads as "
+          "gibberish nobody would quote, so the cost is a grep returning a "
+          "confident zero, not a misquotation")
+    _fmq = mm.text_document({"title": "T", "id": "x"}, "Key", "body", 20, 99,
+                            rotation={"kept": [3], "likely": []})
+    check("rotation: kept 3" in _fmq and "letters are shifted" not in _fmq,
+          "a firing below the ratio is recorded and NOT bannered")
+    _fmo = mm.text_document({"title": "T", "id": "x"}, "Key", "body", 20, 99,
+                            ocr=True, rotation={"kept": [3], "likely": [3]})
+    check("rotation:" not in _fmo and "letters are shifted" not in _fmo,
+          "not assessed for an OCR extract: --ocr throws the text layer away, "
+          "so a verdict about that layer describes a body that did not ship")
+
+    check(mm.rotation_score("ACGT" * 400)[1] == 0,
+          "sequence data is not a rotation candidate at all, whatever its "
+          "letters do under a shift")
+    check(mm.rotation_score("short")[1] == 0,
+          "and neither is a page too short to judge")
+    _b, _best = mm.rotation_score(mm._rotate(_prose, 7))
+    check(_best >= mm.SHIFT_FLOOR and _best / max(_b, 1)
+          >= mm.ROTATION_BANNER_RATIO,
+          f"a real rotation clears the banner ratio with room: base {_b}, "
+          f"best {_best}, ratio {_best / max(_b, 1):.0f} against "
+          f"{mm.ROTATION_BANNER_RATIO:.0f}")
 
     print("\na dot leader is the thing that most resembles garbled text")
     _toc = ("Table of Contents\n" + "\n".join(

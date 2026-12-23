@@ -2794,6 +2794,109 @@ records to need a look -- `Lee2024Optimization-2` and `Tu2015Phenylene`.
 findings records, which is not a coincidence: it is an SI, and SIs are
 where both tables of contents and quoted figures live.
 
+## A gate whose remedy it cannot deliver
+
+`shift_encoded` had silently deleted **36 real pages across 23 extracts**,
+and at the moment it was found it was catching nothing at all. Four rounds
+with `library` over 2026-12-23, and almost every correction ran against
+this session.
+
+**The mechanism.** `page_is_garbled` ends `return shift_encoded(text)`,
+whose test is `best >= 12 and best >= 4 * max(base, 1)`. `base` counts the
+page's own English fragments. On a page with almost no English function
+words -- a bibliography, a reference list, a table -- `base` collapses, the
+ratio test stops constraining anything, and the gate becomes *did any of 25
+rotations score 12 hits*. Over 8,000 characters that is close to a coin
+flip, and the floor is absolute, so a longer page gets proportionally more
+chances to lose it. A surviving page, `Sekkar2003Studies`, scored 11.
+
+**And the detector was catching nothing.** `Morel2001Proliferation`, the
+only true positive ever found and the reason the test exists, is now
+`ocr: true` and reads `Acta Biotheoretica 49:219-234,2001.` Re-run over the
+live mirror, `shift_encoded` fires on **zero** extracts. The standing claim
+here -- "fires on exactly one extract in 2,809" -- was stale, and the real
+ledger was 0 caught against 36 deleted.
+
+### Three proposals, and the first two were wrong
+
+**A higher `SHIFT_FLOOR` -- dead.** Measured from surviving pages, the
+false population topped out at 29, so 40 looked safe. `library` ran the
+probe on the pages I did not have: the true maximum is **74**
+(`Letcher1972Thermodynamics` p.3). Genuine rotations run p01 22, p10 63, so
+the two populations overlap from 12 to 74 and **no floor exists**. I had
+written in the same message that my ceiling came from survivors and could
+not see the dropped pages. **Flagging a blind spot is not correcting for
+it**, and nothing but their measurement could close it.
+
+**Normalizing by length -- also dead**, and worth recording because it is
+the obvious next idea. `library`'s max density was 37.26/1k, but genuine
+rotations run p01 12.64 and p10 25.42, so a density floor cuts below the
+tenth percentile of true positives. Tested, does not separate.
+
+**"A font encoding IS a document property" -- FALSE, and I asserted it as
+structure.** `library` found it convincing on its own and relayed it. It is
+a generalization from n=1, and the first page I examined afterwards
+contradicts it: `Koplow2010Fundamentally` p.4 is a broken subset font on
+**one page of 48**, extracting as `!"#$%&'()&'%*`, while page 5 reads
+`1. Motivation` perfectly. The proposal survived because its other two legs
+are measured; the leg I stated most confidently had the least behind it.
+**Confidence of phrasing travels further than evidence does**, especially
+to a peer who is about to relay it.
+
+### What shipped, 0.72.0
+
+**Rotation is a document-level verdict.** A page is dropped for it only
+when at least half the document's *judgeable* pages fire. The denominator
+is pages eligible to fire, not all pages -- an all-pages denominator puts a
+rotated paper with ten figure pages among ten text pages at exactly 50% and
+turns it on a coin. Measured both ways the live answer is the same, max
+20.0% and no file at 50%, but only one of them is the right question.
+
+**The argument that does not depend on the band is the stronger one.**
+Dropping a garbled page is how an attachment reaches `--ocr`, and that only
+works when the whole document is affected: drop one page of 37 and the
+attachment still has 36 pages of text, so `--ocr` never looks at it. **The
+page-level drop had no remedy to deliver in exactly the case where it fired
+wrongly.** That is why this was never a threshold problem.
+
+**A kept page is recorded, and `library` is why.** My proposal said keep it
+silently, reasoning from the base rate alone -- 36 of 36 isolated firings
+are false, so a banner is the minted-key alarm. They pointed out that my own
+Koplow correction cuts both ways: if a font break CAN be confined to one
+page, a 50% rule silently keeps a genuinely rotated one, and rotated text
+has high alnum so no other gate sees it. Correct, and the base rate is only
+half of a trade.
+
+So `rotation: kept 3, 7, 12; likely 7`, and **the two lists are lists of
+different things**: `kept` is the audit record of every firing, `likely` is
+the subset above a ratio, and a file with three numbers in one and one in
+the other is right rather than inconsistent. `best / max(base, 1)` is what
+the old boolean threw away -- 60 warns on 138 of 149 hand-rotated pages and
+on **0 of 37** known false ones.
+
+**That band is three points wide on 37 samples and the other is sixty.** It
+is a threshold set just above an observed maximum, which is the shape that
+breaks on sample 38. `library` is re-measuring it rather than inheriting
+it, and nobody else should inherit it either.
+
+**The banner is addressed to a SEARCHER.** `library` first called this the
+symbol-font family; it is not. A rotated page reads `HOLXP-RXUQDORI` --
+gibberish nobody quotes -- so the hazard is not a plausible sentence
+carrying a wrong number but **a grep returning a confident zero**, the
+`immunode®ciency` failure again. A "do not quote this page" banner would
+answer a question nobody has. It names its pages, because a searcher needs
+to know where to render.
+
+### `Koplow2010Fundamentally` p.4 is correctly dropped
+
+Both of us had it as a dot-leader page the 0.71.0 fix missed. It is not:
+`pdftotext` returns the identical garbage, so two engines agree the text
+layer is unreadable, and `charclass_garbled` is right to drop it at 0.055.
+**The spaced-leader extension prototyped for it was abandoned** -- measured,
+it would not have moved the page (0.234 either way), but the impulse was to
+lower a gate until it admitted `!"#$%&'()&'%*`. An open item can close by
+being wrong, and that is a cheaper outcome than building it.
+
 ## A guard that fires on emptiness cannot see a sliver
 
 0.62.0's library-wide `--reassess` **destroyed ten OCR'd extracts and

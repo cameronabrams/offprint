@@ -33,7 +33,7 @@ the one place in this file that knows which service is being read.
 
 from __future__ import annotations
 
-__version__ = "0.71.1"
+__version__ = "0.72.0"
 """The tool's version, and the only place it is written down.
 
 It exists so a mirror can say what produced it. Extraction behavior has changed
@@ -815,7 +815,7 @@ DONE_STATUSES = ("ok", "ocr", "garbled", "no-text", "not-pdf")
 # done -- so the fix never reached the one paper it was written for. Every
 # improvement to extraction has this shape: the papers that would benefit are
 # exactly the ones already marked finished.
-EXTRACT_RULES = 6
+EXTRACT_RULES = 7
 
 
 def content_of_extract(text: str) -> int:
@@ -1023,6 +1023,29 @@ COMMON_BITS = ("the", "and", "tion", "ing", "of", "that", "with", "for",
 SHIFT_MIN_CHARS = 600
 SHIFT_RATIO = 4.0       # best rotation must beat the text as it stands
 SHIFT_FLOOR = 12        # ... and clear this many hits outright
+# **A page is dropped for rotation only when its DOCUMENT corroborates.**
+# Measured 2026-12-23 over the 21 affected PDFs: pages that fire but whose
+# document does not corroborate top out at 20.0% of the pages eligible to
+# fire, while 55 documents rotated by hand fire on 75-100% of theirs and
+# `Morel2001Proliferation`, the only real case ever found, was 16 of 16. The
+# threshold sits in a band from 20% to 75%.
+#
+# The argument that does NOT depend on that band, and is the stronger one:
+# dropping a garbled page is how an attachment reaches `--ocr`, and that
+# works only when the whole document is affected. Drop one page of 37 and
+# the attachment still has 36 pages of text, so `--ocr` never looks at it.
+# **The page-level drop had no remedy to deliver in exactly the case where
+# it fires wrongly.** 36 real pages were deleted before this was noticed.
+ROTATION_DOC_SHARE = 0.5
+# A kept page is BANNERED only this far above its own English. Measured on
+# the same day: the 37 known false positives reach a ratio of 57.0 and 149
+# hand-rotated pages run p05 35, p10 87, median 194, so 60 warns on 93% of
+# real rotations and on none of the known false ones.
+#
+# **This band is three points wide on 37 samples and the other is sixty.**
+# It is a threshold set just above an observed maximum, which is the shape
+# that breaks on the next sample. Re-measure it; do not inherit it.
+ROTATION_BANNER_RATIO = 60.0
 # Measured on the live library: a DNA page runs 0.696, and every prose page
 # tried runs 0.37 -- including Morel's rotated one, since a rotation moves
 # which letters are common without changing how concentrated they are.
@@ -1052,8 +1075,22 @@ def shift_encoded(text: str) -> bool:
     or French page scores low on these fragments too, and does not improve
     under any shift.
     """
+    base, best = rotation_score(text)
+    return best >= SHIFT_FLOOR and best >= SHIFT_RATIO * max(base, 1)
+
+
+def rotation_score(text: str) -> tuple:
+    """`(base, best)`: English fragments as the page stands, and under the
+    best of the 25 rotations. `(0, 0)` when the page is not a candidate.
+
+    Split out of `shift_encoded` in 0.72.0 because the RATIO between the two
+    is what separates a genuinely rotated page from a sparse one, and the
+    boolean threw it away. A real rotation has `base` near zero by
+    construction -- its own text is not English -- and `best` at full prose
+    density, so the ratio is enormous. A bibliography has both small.
+    """
     if len(text) < SHIFT_MIN_CHARS:
-        return False
+        return (0, 0)
     sample = text[:8000]
     # Sequence data is not prose and must never be rotated into "prose".
     # `Tournier2020Engineered-3` is a page of DNA -- GCCAACCCCTACGAGCGCGGC --
@@ -1070,10 +1107,10 @@ def shift_encoded(text: str) -> bool:
         # rotation-invariant by construction -- English's four commonest
         # letters carry about a third of it, shifted or not.
         if sum(counts[:4]) >= SEQUENCE_TOP4 * len(letters):
-            return False
+            return (0, 0)
     base = _bits(sample)
     best = max(_bits(_rotate(sample, k)) for k in range(1, 26))
-    return best >= SHIFT_FLOOR and best >= SHIFT_RATIO * max(base, 1)
+    return (base, best)
 
 
 # A run of the SAME non-alphanumeric character is typography, not content: a
@@ -1155,13 +1192,32 @@ def page_is_garbled(text: str) -> bool:
     # page escape by being padded with a dot run -- it fell under
     # GARBLE_MIN_CHARS and went unjudged. Found while testing this change,
     # which is the only reason it is not in the shipped version.
+    return charclass_garbled(text) or shift_encoded(text)
+
+
+def charclass_garbled(text: str) -> bool:
+    """The character-class half of `page_is_garbled`, on its own.
+
+    **The two halves are separated because only one of them is a document
+    property.** A page can fail this one alone -- `Koplow2010Fundamentally`
+    p.4 is a table of contents in a subset font with no ToUnicode map,
+    extracting as `!"#$%&'()&'%*` at 0.055 alnum, where `pdftotext` returns
+    the identical garbage. It is correctly dropped, and it is also proof
+    that a broken font CAN be confined to one page of 48 while page 5 reads
+    `1. Motivation` perfectly. The rotation clause gets the document rule;
+    this one does not.
+    """
+    # **Length from the REAL page, share from the collapsed one.** They are
+    # different questions: "is there enough here to judge" is about the page
+    # in front of you, and collapsing the answer away let a genuinely garbled
+    # page escape by being padded with a dot run -- it fell under
+    # GARBLE_MIN_CHARS and went unjudged. Found while testing this change,
+    # which is the only reason it is not in the shipped version.
     ns = sum(1 for c in text if not c.isspace())
     judged = collapse_leaders(text)
     left = sum(1 for c in judged if not c.isspace())
-    if ns >= GARBLE_MIN_CHARS and left >= LEADER_JUDGE_MIN \
-            and alnum_share(judged) < GARBLED_ALNUM_SHARE:
-        return True
-    return shift_encoded(text)
+    return (ns >= GARBLE_MIN_CHARS and left >= LEADER_JUDGE_MIN
+            and alnum_share(judged) < GARBLED_ALNUM_SHARE)
 
 
 # ---------------------------------------------------------------------------
@@ -1453,7 +1509,33 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
             alt_cache.append(fallback(data) if fallback else None)
         return alt_cache[0]
 
-    garbled = [i for i, raw in enumerate(raw_pages) if page_is_garbled(raw)]
+    # **ROTATION IS A DOCUMENT-LEVEL VERDICT; CHARACTER-CLASS IS NOT.**
+    # The denominator is the pages ELIGIBLE to fire, not every page: a
+    # rotated paper with ten figure pages among ten text pages would sit at
+    # exactly 50% on an all-pages denominator and turn on a coin. Measured
+    # both ways over the 21 affected PDFs the answer is the same -- max
+    # 20.0% either way, 0 files at 50% -- but only one of them is the right
+    # question to have asked.
+    eligible = [i for i, raw in enumerate(raw_pages)
+                if len(raw) >= SHIFT_MIN_CHARS]
+    scores = {i: rotation_score(raw_pages[i]) for i in eligible}
+    fired = {i for i in eligible
+             if scores[i][1] >= SHIFT_FLOOR
+             and scores[i][1] >= SHIFT_RATIO * max(scores[i][0], 1)}
+    corroborated = (bool(eligible)
+                    and len(fired) / len(eligible) >= ROTATION_DOC_SHARE)
+    # Two lists, and they are lists of different things. `kept` is the audit
+    # record -- every page that fired and was kept anyway, the population
+    # that was invisible for as long as these pages were being deleted.
+    # `likely` is the subset worth sending a reader to, and it IS a subset:
+    # a file with three numbers in the first and one in the second is right.
+    rot_kept = [] if corroborated else sorted(i + 1 for i in fired)
+    rot_likely = [] if corroborated else sorted(
+        i + 1 for i in fired
+        if scores[i][1] / max(scores[i][0], 1) >= ROTATION_BANNER_RATIO)
+    rotation = {"kept": rot_kept, "likely": rot_likely} if rot_kept else None
+    garbled = [i for i, raw in enumerate(raw_pages)
+               if charclass_garbled(raw) or (corroborated and i in fired)]
     repaired = dropped = 0
     dropped_pages: set[int] = set()
     if garbled:
@@ -1599,7 +1681,7 @@ def extract_pdf_text(data: bytes, fallback=pdftotext_pages) -> tuple[
     # still lines, and the caller only ever sees the joined body.
     return ("\n\n".join(chunks), pages, chars, content_chars(raw_pages),
             page_text_fraction(raw_pages), "; ".join(notes), symbols, columns,
-            dropped, absent)
+            dropped, absent, rotation)
 
 
 def require_ocr_stack() -> None:
@@ -2138,6 +2220,38 @@ def dropped_banner(key: str, dropped: int, pdf: str, where: str) -> str:
     )
 
 
+def rotation_banner(key: str, likely: list, pdf: str, where: str) -> str:
+    """The warning above an extract holding a page that reads as rotated.
+
+    **It is addressed to a SEARCHER, not to someone about to quote.** A
+    rotated page reads `HOLXP-RXUQDORI7KHRUHWLFDO` -- nobody mistakes that
+    for a sentence, so this is not the `symbol_font:` hazard of a
+    finished-looking line carrying a different number. The cost is that the
+    page is INVISIBLE: a search of this file for a word printed on it
+    returns a confident zero, the same failure as `immunode®ciency` and
+    `reﬁned`. A banner telling the reader not to quote it would be
+    solving a problem nobody has.
+
+    It names the pages because a searcher needs to know where to render --
+    `library`'s ask, 2026-12-23, and the same reason `pages_absent:` carries
+    numbers rather than a count.
+    """
+    if not likely:
+        return ""
+    page = (f"`get_pdf.py {key}`" if pdf != "local"
+            else f"`get_pdf.py {key}`, on {where}")
+    one = len(likely) == 1
+    return (
+        f"> **{'Page' if one else 'Pages'} "
+        f"{', '.join(str(n) for n in likely)}: the letters are shifted.** "
+        f"Every letter on {'it' if one else 'them'} appears rotated by a "
+        f"constant, so the words are present as characters and absent as "
+        f"words. **A search of this file for something printed "
+        f"{'there' if one else 'on those pages'} returns nothing, and that "
+        f"nothing is not evidence.** The rest of this extract is "
+        f"unaffected. Render {'it' if one else 'them'} with {page}.\n")
+
+
 def absent_pages_banner(key: str, absent: dict, pdf: str, where: str) -> str:
     """The warning above an extract that is missing whole pages.
 
@@ -2224,7 +2338,8 @@ def clean_page_text(text: str) -> str:
 def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
                   ocr: bool = False, attachment: str = "", pdf: str = "zotero",
                   symbols: str = "", columns: tuple[int, int] = (0, 0),
-                  dropped: int = 0, absent: dict | None = None) -> str:
+                  dropped: int = 0, absent: dict | None = None,
+                  rotation: dict | None = None) -> str:
     ids = doc.get("identifiers") or {}
     authors = "; ".join(
         f"{(p.get('last_name') or '').strip()}, {(p.get('first_name') or '').strip()}".strip(", ")
@@ -2354,6 +2469,17 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # describes a body that did not ship. Absent means NOT ASSESSED, never
     # "no page is missing" -- the 2,960 extracts written before 0.71.0 have
     # no line and 59 of them ARE missing pages.
+    # THE ROTATION AUDIT RECORD. Written only on bad news, so absent means
+    # NOT ASSESSED and never "no page is rotated". Suppressed for an OCR
+    # extract for the same reason the others are: `--ocr` throws the text
+    # layer away, so a verdict about that layer describes a body that did
+    # not ship.
+    rot = {} if ocr else (rotation or {})
+    if rot.get("kept"):
+        said = [f"kept {', '.join(str(n) for n in rot['kept'])}"]
+        if rot.get("likely"):
+            said.append(f"likely {', '.join(str(n) for n in rot['likely'])}")
+        front.append("rotation: " + "; ".join(said))
     absent = {} if ocr else (absent or {})
     if any(absent.get(k) for k in ("dropped", "image-only", "blank")):
         front.append("pages_absent: " + "; ".join(
@@ -2455,6 +2581,11 @@ def text_document(doc: dict, key: str, body: str, pages: int, chars: int,
     # blank page is recorded above and warned about nowhere.
     if absent.get("dropped") or absent.get("image-only"):
         front += [absent_pages_banner(key, absent, pdf, where), ""]
+    # Only the `likely` subset earns a banner. Every firing is in the
+    # `rotation:` line above; below the ratio the base rate is ~100% false
+    # and a banner there would be the minted-key alarm.
+    if rot.get("likely"):
+        front += [rotation_banner(key, rot["likely"], pdf, where), ""]
     if accents:
         front += [detached_accent_banner(key, accents, pdf, where), ""]
     check = ("check the PDF itself before quoting either" if pdf != "local"
@@ -3071,7 +3202,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                         continue
 
                     body, pages, chars, content, page_frac, garble, symbols, \
-                        columns, dropped, absent = extract_pdf_text(data)
+                        columns, dropped, absent, rotation = \
+                            extract_pdf_text(data)
                     from_ocr = False
                     # Thin by volume, OR text on too few of its own pages. The
                     # second catches a scan whose cover page carries the whole
@@ -3205,7 +3337,8 @@ def harvest_attachments(fetch, files_by_doc: dict, keymap: dict,
                                                       else "zotero"),
                                                  symbols=symbols,
                                                  columns=columns,
-                                                 dropped=dropped, absent=absent)
+                                                 dropped=dropped, absent=absent,
+                                                 rotation=rotation)
                         # Belt and braces. clean_page_text has already stripped
                         # these per page; if any reach here, something built text
                         # by another route and the extract would be invisible to

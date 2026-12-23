@@ -284,6 +284,36 @@ slot.
 it off the page** — `get_pdf.py <citekey>`. Quoting one from the text is how a
 wrong value gets into a manuscript looking entirely plausible.
 
+### `rotation:`
+
+    rotation: kept 3, 7, 12; likely 7
+
+A page whose letters all appear shifted by a constant — a broken embedded
+font — reads as `HOLXP-RXUQDORI7KHRUHWLFDO` where the paper says
+`Journal of Theoretical`. **It is not a page anyone would quote. It is a
+page no search can find**, which is the same failure as a ligature or a
+broken accent and is why the line exists.
+
+**The two lists are lists of different things, and a file carrying three
+numbers in the first and one in the second is correct:**
+
+- **kept** — every page that tripped the rotation test and was kept anyway,
+  because the rest of the document did not corroborate it. This is an audit
+  record. Most entries are false positives: bibliographies and reference
+  lists trip the test because they contain almost no ordinary English words,
+  and before 0.72.0 pages like these were silently DELETED rather than
+  recorded.
+- **likely** — the subset that looks like a real rotation rather than a
+  sparse page, and the only one that earns a banner. Render these.
+
+An **absent line means NOT ASSESSED**, as everywhere else here; it is not
+written for an `ocr: true` extract, where the text layer was thrown away.
+
+**A page is only dropped for rotation when at least half its document's
+judgeable pages trip the test**, because a broken font is a property of the
+font and usually sets the whole document. One page in thirty is a false
+positive; thirty in thirty is `Morel2001Proliferation`.
+
 ### `pages_absent:`
 
 A gap in the page markers — `<!-- p. 1 -->` then `<!-- p. 3 -->` — has three
