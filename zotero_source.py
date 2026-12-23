@@ -1203,6 +1203,16 @@ def resolve_only(names: list, keymap: dict, docs_by_id: dict,
     a typo that quietly selects nothing would extract nothing, report a clean
     run, and look exactly like success. `zotero_edit.py` refuses an unknown
     citation key for the same reason.
+
+    **An attachment STEM is named as such, because it is the near miss this
+    refusal actually sees.** `text/<key>-2.md` is a second attachment on one
+    record, not a second record, so `--only <key>-2` can never resolve -- and
+    whoever typed it was working from a list of extract filenames, which is
+    how `library` and this repo scoped a re-extraction on 2026-12-23 and came
+    up eight files short. The stem is NOT accepted: naming the record pulls in
+    its siblings, and silently extracting more than was asked is the opposite
+    of what `--only` is for. Saying which record it belongs to costs nothing
+    and is the whole difference between a refusal and a dead end.
     """
     # `local_id` returns None for an id belonging to another backend --
     # deliberately, so one service's id cannot be sent to another's API. The
@@ -1222,11 +1232,24 @@ def resolve_only(names: list, keymap: dict, docs_by_id: dict,
         else:
             unknown.append(name)
     if unknown:
-        sys.exit("error: --only names nothing in this library: "
-                 + ", ".join(unknown)
-                 + "\n  Give a citation key (Abrams2013Enhanced) or a Zotero "
-                   "item key (FABXX33S). A record pushed since the last "
-                   "refresh has no citation key yet -- use its item key.")
+        stems = []
+        for name in unknown:
+            m = re.match(r"^(.*)-\d+$", name)
+            if m and m.group(1) in by_citekey and \
+                    by_citekey[m.group(1)] in docs_by_id:
+                stems.append((name, m.group(1)))
+        msg = ("error: --only names nothing in this library: "
+               + ", ".join(unknown)
+               + "\n  Give a citation key (Abrams2013Enhanced) or a Zotero "
+                 "item key (FABXX33S). A record pushed since the last "
+                 "refresh has no citation key yet -- use its item key.")
+        if stems:
+            msg += ("\n\n  These look like attachment STEMS, not records. "
+                    "text/<key>-N.md is\n  the Nth attachment on <key>, so "
+                    "name the record -- which re-extracts\n  EVERY attachment "
+                    "on it, siblings included:\n"
+                    + "\n".join(f"    {bad}  ->  {rec}" for bad, rec in stems))
+        sys.exit(msg)
     return want
 
 

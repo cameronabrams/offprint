@@ -2703,8 +2703,7 @@ Two things about running it, both measured rather than reasoned:
 **It must be bounded with `--only`, and the bound is provable.** Because the
 heuristic change is monotone, the only extracts whose body can move are
 those where the garble path actually fired. `state.json` names them: **35
-distinct extracts** (26 with a dropped page, 21 with a page re-read by
-pdftotext, overlapping), listed in
+distinct records**, listed in
 `~/.local/state/fleet/drops/garble-path-extracts-20261222.txt`. No other
 file can change, so `--reassess --only <those 35>` is complete, not a
 sample. Over the 280 cached PDFs -- 3,520 pages -- exactly **one** page
@@ -2718,12 +2717,76 @@ would reproduce every unaffected page exactly.
 
 What moves them is that **a re-extraction regenerates the body from the PDF
 and therefore reverts every post-extraction sweep.** `text_document` never
-writes `repaired:`; only the sweeps do. **15 of the 35 carry that line**,
-and 1,787 extracts carry it library-wide -- which is the argument against
-ever running an unbounded `--reassess` again. The remedy is to re-run
-`recompose.py`, `respace.py` and `reletter.py` with `--only` on the same
-list immediately afterwards; all three are idempotent and all three take
-the flag.
+writes `repaired:`; only the sweeps do. **19 of the 43 affected files carry
+that line**, and 1,787 extracts carry it library-wide -- which is the
+argument against ever running an unbounded `--reassess` again. The remedy is
+to re-run `recompose.py`, `respace.py` and `reletter.py` with `--only` on the
+same records immediately afterwards; all three are idempotent and all three
+take the flag.
+
+### A list of extract filenames is not a list of records
+
+The bound above was right in kind and **wrong in unit**, and `library`
+caught it on 2026-12-23 by running it. This session scoped the work from
+`state.json`'s `stem` field and handed over 35 **attachment stems**.
+`--only` takes a **record** -- a citation key or a Zotero item key -- so
+four of the 35 could never resolve, and the tool refused them by name
+rather than guessing:
+
+    error: --only names nothing in this library: Caparco2018Effect-2,
+    Fritschi2023Indoline-2, Kern2014Lipid-2, Lee2024Optimization-2
+
+Mapping stems to records pulls in the **siblings**: 35 records are **43
+extract files**, eight of them absent from the stem list. So the remedy
+list was short by four files that carry `repaired:` and would have been
+left corrupt -- `Caparco2018Effect`, `Kern2014Lipid`,
+`Walls2020Structure-3`, `Walls2020Structure-4`.
+
+**The refusal now names the record a stem belongs to** (0.71.1), because
+the near miss is not a typo: whoever types `<key>-2` is reading a list of
+extract FILENAMES, which is the thing an operator actually has in hand. The
+stem is still **not accepted** -- naming the record re-extracts every
+attachment on it, and silently doing more than `--only` was asked to do is
+the opposite of what the flag is for.
+
+Note which direction the error ran. The monotone argument was about which
+files **can change**, and it held exactly; what was wrong was the list of
+files that **would be touched**, which is a larger set, because the unit of
+re-extraction is coarser than the unit of damage. **A provable bound on one
+quantity says nothing about a different quantity measured in a different
+unit.**
+
+### What the run established
+
+`library` ran it, 2026-12-23: 43 extracted, 0 failed, exit 0. **21 bodies
+changed and 0 outside the 43**, so the monotone bound held on a real
+library; **22 of the 43 came back byte-identical**, which is the
+extractor-stability claim surviving a test rather than an argument.
+`repaired:` went 1787 -> 1768 -> **1790**: the 19 lost and restored, plus
+**3 files that never carried one**, whose recovered pages themselves needed
+repair. `finding.py --replay` reported nothing live.
+
+Two pages came back, both predicted: `Lee2024Optimization-2` p.2 and
+`Fritschi2023Indoline-2` p.2, whose markers now run 1,2,3,4,5 with no gap.
+
+**What remains absent is 42 pages, and every one is classed `dropped`** --
+zero `image-only`, zero `blank`. Measured from the front matter of all 43
+and reconciled against their own page markers, which agrees file by file.
+`dropped` is **not** a fallback: `blank` is the default branch, and a page
+is only called dropped if the garble gate actually discarded it. So these
+42 are a real second population and not the classifier shrugging.
+
+Whether they are a second *mechanism* is open, and **the local cache cannot
+answer it** -- which is worth writing down, because this session tried and
+got a confident wrong answer. `Kern2014Lipid-2`'s two dropped pages looked
+like clean prose at 0.953 alnum, and the file read was
+`~/.cache/.../Kern2014Lipid-2.pdf`, which is 11 pages and byte-for-byte the
+size of `Kern2014Lipid.pdf`. It is the main article cached under the
+sibling's name by the pre-0.57.0 `get_pdf.py` bug -- the very bug
+`Kern2014Lipid-2` is the named example of two sections up. The extract says
+`pages: 19`. **A cached `<key>-N.pdf` is not evidence until its page count
+is checked against the extract's `pages:` line**, and that check is already
+written in `pages_match_elsewhere` for exactly this reason.
 
 Expect 7 `source: extract` citations files to go stale and 2 findings
 records to need a look -- `Lee2024Optimization-2` and `Tu2015Phenylene`.

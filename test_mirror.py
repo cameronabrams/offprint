@@ -5293,6 +5293,29 @@ def main():
           f"and a typo is an ERROR, not a run that extracts nothing and reports "
           f"success ({rc_typo!r})")
 
+    rc_stem = 0
+    try:
+        zs.resolve_only(["Shan2001Influence-2"], only_km, only_docs, "zotero")
+    except SystemExit as exc:
+        rc_stem = str(exc)
+    check("attachment STEMS" in str(rc_stem)
+          and "Shan2001Influence-2  ->  Shan2001Influence" in str(rc_stem),
+          "an attachment stem is refused AND mapped to its record: text/<k>-2.md "
+          "is a second attachment, not a second record, and a list of extract "
+          "FILENAMES is the thing an operator actually has in hand")
+    rc_nf = 0
+    try:
+        zs.resolve_only(["Nosuch-2"], only_km, only_docs, "zotero")
+    except SystemExit as exc:
+        rc_nf = str(exc)
+    check("attachment STEMS" not in str(rc_nf),
+          "...and the hint is withheld when the base is not a record either, "
+          "so it never invents a record to point at")
+    check(zs.resolve_only(["Shan2001Influence"], only_km, only_docs,
+                          "zotero") == {"ZK1"},
+          "the stem is NOT silently accepted as its record: naming the record "
+          "re-extracts every sibling, which is more than --only was asked for")
+
     # ---- collections come off the records, not from a walk per collection --
     # Measured 2026-10-05 on the live library: 79.7 of 203 seconds. The phase
     # label called it "5, one request each" and it was five PAGED walks over
