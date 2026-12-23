@@ -3321,20 +3321,45 @@ a sidecar.
 > and what you wrote is what gets filed. [...] The sidecar travels with its
 > PDF into the cache, so the metadata you typed once stays with the file.
 
-**Two promises in one paragraph and the body kept neither.** The second was
-simply false and is now true. The first is still open: a sidecar that
-carries a DOI goes through `from_doi` and its hand-written fields are
-discarded, so after this release the same artifact is authoritative or not
-depending on whether it happens to carry a DOI -- two readings of one
-thing, which is the `read_folio` shape.
-
-That is `choose_attachment` again, in the file a reader opens to find out
-whether to trust what happens. **A published sentence being wrong is an
+**Two promises in one paragraph and the body kept neither.** Both are kept
+now: the sidecar travels with its PDF in 0.73.0, and **the sidecar wins
+outright in 0.74.0** -- Cameron's answer the same day, relayed through
+`library`. It went to him as a decision rather than shipping on the
+strength of the page, because **a published sentence being wrong is an
 argument about which way to resolve it, not permission to write to a live
-account**, so it went to `library` as a decision rather than shipping. If
-the answer is "leave it", `docs/filing.md` changes in the same commit --
-publishing that a sidecar is authoritative except when it is not is the
-worst of the three options.
+account.**
+
+`choose_attachment` again, in the file a reader opens to find out whether
+to trust what happens -- and the second half of that pair is why holding
+was right rather than merely cautious: the page was evidence about the
+intent, and the account is Cameron's.
+
+**`library`'s argument is better than the one from the docs and is the one
+to keep.** This library has a documented class of records whose publisher
+metadata holds only the FIRST author, stale Elsevier. **That is exactly who
+hand-writes a sidecar for a paper that DOES have a DOI** -- and overriding
+their fields with the lookup they were working around inverts the point of
+writing one. The docs find settles the framing; that settles the answer,
+and it would have without the page.
+
+The cost is that a sidecar carrying a DOI but no `year` creates a record
+with no date, where `from_doi` would have supplied the issue year. That is
+the right kind of cost: `describe_item` prints `date : (none)` in the dry
+run, so it is loud rather than silent.
+
+**The duplicate checks are untouched and still run FIRST**, which is what
+keeps "the sidecar wins" from meaning "the sidecar gets its own copy": a
+sidecar whose DOI the mirror or Zotero already holds attaches to that
+record. Both directions are tested, because a second record for a paper the
+library already has is the expensive failure in this corner.
+
+**And `doc_to_zotero` reads identifiers out of `doc["identifiers"]` while a
+sidecar spells them as top-level keys**, so without `sidecar_doc` the DOI
+is dropped -- silently, and invisibly to the `dropped` report, because a
+value that never reaches the function is not one it declined to place.
+`library` flagged the DOI; `isbn`, `issn` and `arxiv` are the same line of
+code and the same drop, so they are closed at the same time rather than
+waiting for someone to hit each one in turn.
 
 ## An approval is for a list, never for a directory
 

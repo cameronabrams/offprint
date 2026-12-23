@@ -287,6 +287,41 @@ def create_attachment(z: Zotero, parent_key: str, filename: str,
     return key
 
 
+# What a sidecar may carry as a top-level key, and where `doc_to_zotero`
+# looks for the same value. The sidecar format is written by a person and
+# spells these the way a person would; the mirror's document shape keeps them
+# under `identifiers`. Translated at the one place the two meet, rather than
+# teaching either side the other's spelling.
+SIDECAR_IDS = ("doi", "isbn", "issn", "arxiv")
+
+
+def sidecar_doc(side: dict) -> dict:
+    """A sidecar as a mirror-shaped document, identifiers where they are read.
+
+    `doc_to_zotero` takes every identifier out of `doc["identifiers"]`, and a
+    sidecar spells them as top-level keys. Without this they are dropped --
+    **silently**, which is exactly the hazard `doc_to_zotero`'s own `dropped`
+    list exists to prevent and is powerless against here: a value that never
+    reaches the function is not a value it declined to place, so nothing
+    appears in the report either way.
+
+    `doi` is the one that matters and `library` named it. `isbn`, `issn` and
+    `arxiv` are the same line of code and the same silent drop, so they are
+    closed at the same time rather than waiting for someone to hit each one.
+
+    An `identifiers` block written out longhand in the sidecar wins over the
+    shorthand key, because it is the more specific thing to have written.
+    """
+    doc = dict(side)
+    ids = dict(doc.get("identifiers") or {})
+    for k in SIDECAR_IDS:
+        if doc.get(k) and not ids.get(k):
+            ids[k] = doc[k]
+    if ids:
+        doc["identifiers"] = ids
+    return doc
+
+
 def plan_one(out: Path, path: Path, forced_key: str, forced_item: str,
              doi_index: dict | None, may_create: bool) -> tuple[dict, str]:
     """What to do with one file. An empty plan means do not file it.
@@ -355,21 +390,32 @@ def plan_one(out: Path, path: Path, forced_key: str, forced_item: str,
     if not may_create:
         return {}, (f"identified as {doi or title_of(msg)[:60]!r} but no record "
                     "holds it, and --no-create was given")
-    if side is not None and not doi:
-        # **The record comes straight from the sidecar, and `from_doi` is not
-        # called.** The rule that sends record metadata through `from_doi`
-        # exists so that nothing re-reads a Crossref date-part and files an
-        # Advance Access paper under its online year; there is no Crossref
-        # message here and no date-part to misread. A hand-written year is a
-        # stated year.
+    if side is not None:
+        # **THE SIDECAR WINS, including when it carries a DOI**, and
+        # `from_doi` is not called. Cameron's answer, 2026-12-23.
         #
-        # A sidecar that DOES carry a DOI still goes through `from_doi` below.
-        # That is the status quo and it contradicts the identification
-        # module's own docstring -- "a sidecar overrides identification
-        # entirely; nothing is looked up" -- so it is an open decision with
-        # `library`, not a settled one. Do not resolve it by reading this
-        # branch.
-        return {"create_doc": side}, label + " -- NEW record from the sidecar"
+        # The rule that sends record metadata through `from_doi` exists so
+        # nothing re-reads a Crossref date-part and files an Advance Access
+        # paper under its online year. There is no Crossref message here and
+        # no date-part to misread: a hand-written year is a stated year. The
+        # cost is that a sidecar carrying a DOI but no `year` creates a record
+        # with no date -- loud in the dry run as `date : (none)`, which is the
+        # right kind of cost for this to have.
+        #
+        # **`library`'s argument for it is better than the one from the docs,
+        # and it is the one to keep.** This library has a documented class of
+        # records whose publisher metadata holds only the FIRST author, stale
+        # Elsevier. That is exactly who hand-writes a sidecar for a paper that
+        # DOES have a DOI -- and overriding their fields with the lookup they
+        # were working around inverts the point of writing one.
+        #
+        # The duplicate checks above are unaffected and still run FIRST, so a
+        # sidecar whose DOI the mirror or Zotero already holds attaches to
+        # that record rather than minting a second one. Nothing here relaxes
+        # that, and it is what keeps "the sidecar wins" from meaning "the
+        # sidecar gets its own copy".
+        return ({"create_doc": sidecar_doc(side)},
+                label + " -- NEW record from the sidecar")
     return {"create": doi}, label + " -- NEW record"
 
 

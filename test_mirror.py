@@ -4167,8 +4167,73 @@ def main():
             check(any("MS thesis" in d for d in dropped_s),
                   f"and a field the type cannot hold is REPORTED, the way "
                   f"Zotero would discard it silently ({dropped_s})")
+
+            # THE SIDECAR WINS EVEN WHEN IT CARRIES A DOI -- Cameron,
+            # 2026-12-23. `library`'s argument: this library has a documented
+            # class of records whose publisher metadata holds only the FIRST
+            # author, stale Elsevier, and that is exactly who hand-writes a
+            # sidecar for a paper that DOES have a DOI. Overriding their
+            # fields with the lookup they were working around inverts the
+            # point of writing one.
+            with_doi = dict(sidecar, doi="10.1234/thesis", isbn="978-0-000",
+                            type="report")
+            got = zi.sidecar_doc(with_doi)
+            check(got["identifiers"] == {"doi": "10.1234/thesis",
+                                         "isbn": "978-0-000"},
+                  f"a sidecar's top-level identifiers move to where "
+                  f"doc_to_zotero reads them ({got.get('identifiers')})")
+            # Silent, and invisible to the `dropped` report: a value that
+            # never reaches doc_to_zotero is not one it declined to place, so
+            # nothing appears either way. isbn and issn are the same line of
+            # code and the same drop, closed at the same time.
+            zi.item_template = lambda ty: {"itemType": ty, "title": "",
+                                           "DOI": "", "ISBN": "", "date": "",
+                                           "creators": []}
+            item_d, _ = zi.record_from_doc(got)
+            check(item_d.get("DOI") == "10.1234/thesis"
+                  and item_d.get("ISBN") == "978-0-000",
+                  f"and they reach the item ({item_d})")
+            # An `identifiers` block written out longhand wins over the
+            # shorthand key: it is the more specific thing to have written.
+            spelled = zi.sidecar_doc(dict(with_doi,
+                                          identifiers={"doi": "10.5555/long"}))
+            check(spelled["identifiers"]["doi"] == "10.5555/long",
+                  "a longhand identifiers block is not overwritten")
         finally:
             zi.item_template = _real_tmpl
+
+        # And the plan: a sidecar WITH a DOI is still built from the sidecar,
+        # never looked up.
+        side_f.write_text(json.dumps(dict(sidecar, doi="10.1234/thesis")),
+                          encoding="utf-8")
+        try:
+            zi.identify = lambda _p: (sidecar, "10.1234/thesis",
+                                      f"sidecar {real.stem}.json")
+            zi.existing_document = lambda *_a, **_k: ""
+            plan_sd, _ = zi.plan_one(zdir, real, "", "", {}, True)
+            check("create_doc" in plan_sd and "create" not in plan_sd
+                  and plan_sd["create_doc"]["identifiers"]["doi"]
+                  == "10.1234/thesis",
+                  f"a sidecar with a DOI is built from the sidecar, not "
+                  f"looked up ({plan_sd})")
+
+            # **The duplicate checks still run FIRST**, which is what keeps
+            # "the sidecar wins" from meaning "the sidecar gets its own
+            # copy". Both directions, because a second record for a paper
+            # the library already holds is the expensive failure here.
+            plan_sz, _ = zi.plan_one(zdir, real, "", "",
+                                     {"10.1234/thesis": "INZOT01"}, True)
+            check(plan_sz == {"item": "INZOT01"},
+                  f"a sidecar whose DOI Zotero already holds ATTACHES "
+                  f"({plan_sz})")
+            zi.existing_document = lambda *_a, **_k: "Report2009Thesis"
+            plan_sk, _ = zi.plan_one(zdir, real, "", "", {}, True)
+            check(plan_sk == {"citekey": "Report2009Thesis"},
+                  f"and one the mirror already knows resolves to its key "
+                  f"({plan_sk})")
+        finally:
+            side_f.unlink()
+            zi.existing_document = lambda *_a, **_k: ""
     finally:
         zi.identify, zi.existing_document = _real_identify, _real_existing
 
