@@ -90,7 +90,8 @@ from mirror import (DEFAULT_OUT, __version__, load_json,  # noqa: E402
                              looks_like_pdf, mirror_state_dir, pdf_store,
                              pending_store, qualify, store_pending_name,
                              save_json)
-from identify import existing_document, has_content, identify, title_of  # noqa: E402
+from identify import (existing_document, has_content, identify,  # noqa: E402
+                      read_sidecar, title_of)
 from fromdoi import from_doi  # noqa: E402
 from zotero_attach import ZoteroWriter, storage_attachments  # noqa: E402
 from zotero import Zotero, load_zotero_credentials, norm_doi  # noqa: E402
@@ -212,7 +213,21 @@ def record_for(doi: str) -> tuple[dict, list]:
     `csl_year` exists to get right. A dry run whose output cannot be checked is
     not a safeguard; it is a delay.
     """
-    doc = from_doi(doi)
+    return record_from_doc(from_doi(doi))
+
+
+def record_from_doc(doc: dict) -> tuple[dict, list]:
+    """The Zotero item for a mirror-shaped document, and what has nowhere to go.
+
+    Split out of `record_for` so that a sidecar reaches the SAME builder a
+    Crossref record does. A sidecar is already a mirror-shaped `doc` -- that
+    is what `read_sidecar` returns -- so the dry run prints it through
+    `describe_item` exactly as it prints a looked-up one, and the field-drop
+    report is the same report. A second builder here would be a second chance
+    at every mistake `doc_to_zotero` already handles: the HTML entity on the
+    way in, the venue field that depends on the item type, and the value sent
+    to a field the type does not have, which Zotero discards in silence.
+    """
     item_type = TO_ZOTERO_TYPE.get(doc.get("type", "generic"), "document")
     return doc_to_zotero(doc, item_template(item_type))
 
@@ -302,9 +317,22 @@ def plan_one(out: Path, path: Path, forced_key: str, forced_item: str,
     if forced_key:
         return {"citekey": forced_key}, "named with --key"
     try:
+        # `read_sidecar` is called HERE rather than inferred from `how`, and
+        # reused below. `how.startswith("sidecar ")` would be testing one
+        # spelling of a thing instead of the thing, which is the mistake this
+        # repo has already made with `keymap[...]` and with `from mirror
+        # import`. The sidecar file is the authority on whether there is one.
+        side = read_sidecar(path)
         msg, doi, how = identify(path)
     except FileNotFoundError as exc:
         raise Vanished("disappeared while it was being identified") from exc
+    except RuntimeError as exc:
+        # A sidecar that is not valid JSON, or has no title. Uncaught, this
+        # took the whole sweep down with a traceback -- under `--yes`, mid
+        # loop, after earlier files had already been uploaded. One unreadable
+        # sidecar is a fact about ONE file, so it refuses that file by name
+        # and the rest of the run proceeds, the way `Vanished` already does.
+        return {}, str(exc)
     if not msg:
         return {}, f"could not identify it ({how})"
     # The first-page title check inside `identify` has already run; nothing
@@ -316,12 +344,32 @@ def plan_one(out: Path, path: Path, forced_key: str, forced_item: str,
     hit = (doi_index or {}).get(norm_doi(doi)) if doi else ""
     if hit:
         return {"item": hit}, label + " -- in Zotero but not yet in library.bib"
-    if not doi:
-        return {}, (f"identified as {title_of(msg)[:60]!r} by title alone and no "
-                    "record holds it; a record cannot be created without a DOI")
+    if not doi and side is None:
+        # Reports `how`, and that sentence is now TRUE. It used to assert "by
+        # title alone" over a file whose metadata was hand-written in a
+        # sidecar and read correctly -- calling the stronger warrant the
+        # weaker one, and sending `library` to look for a sidecar that was not
+        # being read when it was being read and rejected downstream.
+        return {}, (f"{how}: {title_of(msg)[:60]!r} -- no record holds it, and "
+                    "a record cannot be created without a DOI or a sidecar")
     if not may_create:
-        return {}, (f"identified as {doi} but no record holds it, and --no-create "
-                    "was given")
+        return {}, (f"identified as {doi or title_of(msg)[:60]!r} but no record "
+                    "holds it, and --no-create was given")
+    if side is not None and not doi:
+        # **The record comes straight from the sidecar, and `from_doi` is not
+        # called.** The rule that sends record metadata through `from_doi`
+        # exists so that nothing re-reads a Crossref date-part and files an
+        # Advance Access paper under its online year; there is no Crossref
+        # message here and no date-part to misread. A hand-written year is a
+        # stated year.
+        #
+        # A sidecar that DOES carry a DOI still goes through `from_doi` below.
+        # That is the status quo and it contradicts the identification
+        # module's own docstring -- "a sidecar overrides identification
+        # entirely; nothing is looked up" -- so it is an open decision with
+        # `library`, not a settled one. Do not resolve it by reading this
+        # branch.
+        return {"create_doc": side}, label + " -- NEW record from the sidecar"
     return {"create": doi}, label + " -- NEW record"
 
 
@@ -340,6 +388,27 @@ def filed_dir() -> Path:
     outside the library so that having one does not sync it everywhere.
     """
     return Path.home() / ".cache" / "offprint" / "filed"
+
+
+def paired_sidecars(files) -> set:
+    """Names of the `.json` files in `files` that belong to a PDF in `files`.
+
+    A sidecar is metadata FOR the PDF beside it, never a candidate for filing
+    in its own right. The inbox glob is `glob("*")`, so until 0.73.0 every
+    sidecar was planned, refused as `not a PDF by its bytes`, and counted in
+    `skipped` -- the documented grey-literature procedure required putting a
+    file in the inbox that the inbox then complained about, on every run.
+
+    **Paired by NAME, not by content.** Whether the JSON parses is the PDF's
+    problem and is reported against the PDF, where a person can act on it; a
+    pairing that depended on parsing would make a broken sidecar vanish from
+    the listing instead. A stray `.json` with no PDF beside it is NOT paired
+    and is still reported, because that one really is something nobody has
+    accounted for.
+    """
+    stems = {p.stem for p in files if p.suffix.lower() == ".pdf"}
+    return {p.name for p in files
+            if p.suffix.lower() == ".json" and p.stem in stems}
 
 
 def retire_filed(path: Path, keep: bool) -> str:
@@ -380,6 +449,22 @@ def retire_filed(path: Path, keep: bool) -> str:
         shutil.move(str(path), str(dest))
     except OSError as exc:          # a read-only mount, a full disk
         return f"could not move {path.name} out of inbox/: {exc}"
+    # THE SIDECAR'S WORK IS DONE WHEN THE PDF'S IS, so it leaves too. Left
+    # behind it is an orphan in the Syncthing tree that `still_needing_a_person`
+    # reports on every subsequent run -- the midden this function exists to
+    # stop making, rebuilt one file at a time.
+    #
+    # After the PDF and never before: if the PDF could not move, the pair has
+    # not been filed and the sidecar must stay with it. It follows the PDF's
+    # collision suffix rather than taking its own, so the two keep the same
+    # stem in `filed/` and are still recognizable as a pair.
+    side = path.with_suffix(".json")
+    if side.exists():
+        try:
+            shutil.move(str(side), str(dest.with_suffix(".json")))
+        except OSError as exc:
+            return (f"{path.name} was filed, but its sidecar {side.name} could "
+                    f"not be moved out of inbox/: {exc}")
     return ""
 
 
@@ -396,8 +481,11 @@ def still_needing_a_person(out: Path, handled: set) -> list[str]:
     `--keep-inbox`, which is the one case where the genuinely unhandled files
     are hardest to pick out of a full directory by eye.
     """
-    return sorted(p.name for p in (out / "inbox").glob("*")
-                  if p.is_file() and not p.name.startswith(".")
+    here = [p for p in (out / "inbox").glob("*")
+            if p.is_file() and not p.name.startswith(".")]
+    paired = paired_sidecars(here)
+    return sorted(p.name for p in here
+                  if p.name not in paired
                   and p.name not in handled)
 
 
@@ -503,6 +591,13 @@ def main() -> int:
         ap.error("--key/--item names one record, so give exactly one file with it")
     files = args.files or sorted(p for p in (args.out / "inbox").glob("*")
                                  if p.is_file() and not p.name.startswith("."))
+    # A sidecar is not a candidate; it is metadata for the PDF beside it.
+    # Only the SWEEP drops them: naming a file on the command line is its own
+    # approval, and a `.json` named there gets the ordinary "not a PDF by its
+    # bytes", which is the honest answer to having asked for it by name.
+    if not args.files:
+        paired = paired_sidecars(files)
+        files = [f for f in files if f.name not in paired]
     if not files:
         print(f"Nothing in {args.out / 'inbox'}.")
         return 0
@@ -588,7 +683,7 @@ def main() -> int:
                     skipped += 1
                     continue
 
-            if plan.get("create"):
+            if plan.get("create") or plan.get("create_doc"):
                 # Nothing exists to check the bytes against, so the duplicate test
                 # below is skipped for this branch alone -- a record created in this
                 # same loop iteration cannot already hold the file.
@@ -596,7 +691,9 @@ def main() -> int:
                       f"{path.name}  [{why}]")
                 # Built in both modes, from the same function, so what a dry run
                 # shows is what a live run sends -- not a description of it.
-                item, dropped = record_for(plan["create"])
+                item, dropped = (record_from_doc(plan["create_doc"])
+                                 if plan.get("create_doc")
+                                 else record_for(plan["create"]))
                 describe_item(item, dropped)
                 if not args.yes:
                     filed += 1

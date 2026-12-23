@@ -3219,6 +3219,123 @@ it drops the line exactly where a genuinely unhandled file is hardest to pick
 out of a full directory. Subtract what was handled, and the line is right
 whether or not anything moved.
 
+## A procedure documented in two files and reachable in neither
+
+`library` filed this on 2026-12-23 while trying to file a 2009 MS thesis.
+**The grey-literature sidecar procedure could never create a record**, and
+the way it failed is this file's oldest shape with the pieces rearranged.
+
+**The gate.** `plan_one` refused when `doi` was empty -- *"a record cannot
+be created without a DOI"* -- and a sidecar exists precisely for material
+that has no DOI. Every class `<out>/CLAUDE.md` names for the route is
+DOI-less: DTIC and NTIS reports, theses, SAMPE and PMSE proceedings. So
+the documented procedure was unreachable by construction, in both
+directions: the sidecar half worked perfectly and the refusal came from
+somewhere else entirely.
+
+**`test_mirror.py` named the case and tested a different function.** A
+comment on line 331 called it *"the case `<out>/CLAUDE.md`'s
+grey-literature procedure creates"* -- over a check on `entry()`, the
+BibTeX writer. A test that names the hazard in prose and exercises
+something else is worse than no test, because the grep for the hazard
+comes back green.
+
+### The message named the wrong provenance, and that is the expensive half
+
+The refusal read *"identified as '...' by title alone"* over a file whose
+metadata had been hand-written in a sidecar and read **correctly**. The
+branch built its own sentence and discarded `label`, which held `sidecar
+Lio2009Bisphenol.json`.
+
+`library`'s sentence is the one to keep: **a sidecar is the stronger
+warrant and the message called it the weaker one.** They lost real time
+looking for a sidecar that was not being read, when it was being read and
+rejected downstream. Same family as the `no-text` message that asserted a
+scan and the `confirm_offset` guard that named a cause it had not tested --
+except here the wrong cause also pointed away from the real one.
+
+### Three more in the same procedure, none of them reported
+
+Found by reading around the two, and each reproduced before it was
+claimed:
+
+- **The sidecar JSON was itself a filing candidate.** The inbox glob is
+  `glob("*")`, so every sidecar was planned, refused as `not a PDF by its
+  bytes`, and counted in `skipped`, on every run forever. The procedure
+  required putting a file in the inbox that the inbox then complained
+  about.
+- **And it stayed there after the PDF was filed.** `retire_filed` moved
+  the PDF alone, so the orphan sat in the Syncthing tree and
+  `still_needing_a_person` reported it on every later run -- the midden
+  that function exists to stop making, rebuilt one file at a time by the
+  procedure that is supposed to use it.
+- **A malformed sidecar took the whole run down with a traceback.**
+  `read_sidecar` raises `RuntimeError` for bad JSON or a missing title and
+  `plan_one` did not catch it. Under `--yes` that lands mid-loop, after
+  earlier files have been uploaded. One unreadable sidecar is a fact about
+  ONE file, so it refuses that file by name, the way `Vanished` already
+  does.
+
+**Pairing is by NAME, not by content**, and the distinction is the whole
+design. A `.json` whose same-stem `.pdf` is in the same list is that PDF's
+sidecar: not planned, not reported alone, and it leaves with the PDF under
+the PDF's collision suffix so the pair keeps one stem. Whether it parses
+is the PDF's problem and is reported against the PDF -- a pairing that
+depended on parsing would make a BROKEN sidecar vanish from the listing
+instead of being reported, which is the one outcome nobody wants. A stray
+`.json` with no PDF beside it is not paired and still needs a person.
+
+### What the record is built from, and what goes into the approval
+
+`record_from_doc` is split out of `record_for` so a sidecar reaches the
+**same** builder a Crossref record does. A sidecar is already a
+mirror-shaped `doc`, so `describe_item` prints it in the dry run exactly as
+it prints a looked-up one and the field-drop report is the same report. A
+second builder here would be a second chance at every mistake
+`doc_to_zotero` already handles -- the HTML entity on the way in, the venue
+field that depends on the item type, and the value sent to a field the type
+does not have, which Zotero discards in silence.
+
+**`from_doi` is bypassed and the `csl_year` rule allows it.** That rule
+exists so nothing re-reads a Crossref date-part and files an Advance Access
+paper under its online year. There is no Crossref message here and no
+date-part to misread; a hand-written year is a stated year.
+
+**The whole sidecar goes into `inbox-plan.json`, not a flag saying one was
+used.** An approval is for what the person READ, and with a sidecar the
+hand-written metadata IS what they read -- so an edit to it between the dry
+run and `--yes` reads as a changed plan and is refused, even though the
+PDF's bytes are untouched. A boolean would have let it through.
+
+**`plan_one` calls `read_sidecar` rather than testing
+`how.startswith("sidecar ")`.** That would be matching one spelling of a
+thing instead of the thing, which is the `keymap[...]` lesson and the
+`from mirror import` lesson. The file is the authority on whether there is
+a sidecar.
+
+### The published docs promised both, and that is where the decision lives
+
+`docs/filing.md` has said this since it was written:
+
+> A sidecar overrides identification completely -- nothing is looked up,
+> and what you wrote is what gets filed. [...] The sidecar travels with its
+> PDF into the cache, so the metadata you typed once stays with the file.
+
+**Two promises in one paragraph and the body kept neither.** The second was
+simply false and is now true. The first is still open: a sidecar that
+carries a DOI goes through `from_doi` and its hand-written fields are
+discarded, so after this release the same artifact is authoritative or not
+depending on whether it happens to carry a DOI -- two readings of one
+thing, which is the `read_folio` shape.
+
+That is `choose_attachment` again, in the file a reader opens to find out
+whether to trust what happens. **A published sentence being wrong is an
+argument about which way to resolve it, not permission to write to a live
+account**, so it went to `library` as a decision rather than shipping. If
+the answer is "leave it", `docs/filing.md` changes in the same commit --
+publishing that a sidecar is authoritative except when it is not is the
+worst of the three options.
+
 ## An approval is for a list, never for a directory
 
 `--yes` has always meant "do the run I just read". Over `<out>/inbox/` that

@@ -4071,8 +4071,136 @@ def main():
         plan_x, why_x = zi.plan_one(zdir, real, "", "", {}, False)
         check(plan_x == {} and "--no-create" in why_x,
               f"--no-create brings back the old refusal ({why_x})")
+
+        # ---- the grey-literature sidecar, both directions ---------------
+        # `library`, 2026-12-23, filing a 2009 MS thesis: a PDF with a valid
+        # sidecar, no DOI and no existing record was REFUSED, so the
+        # procedure <out>/CLAUDE.md documents for DTIC/NTIS reports, theses
+        # and SAMPE proceedings could never create anything -- none of those
+        # classes has a DOI, which is the entire reason the sidecar exists.
+        #
+        # `read_sidecar` is deliberately NOT stubbed anywhere below: the
+        # sidecar is a real file beside a real PDF, because "is there a
+        # sidecar" is a question about the filesystem and stubbing it would
+        # test the stub.
+        side_f = real.with_suffix(".json")
+        sidecar = {"type": "thesis",
+                   "title": "Evaluation of bisphenol E cyanate ester",
+                   "year": 2009, "doi": "", "authors":
+                       [{"first_name": "A.", "last_name": "Lio"}],
+                   "source": "MS thesis, Drexel University",
+                   "volume": "", "issue": "", "pages": ""}
+        side_f.write_text(json.dumps(sidecar), encoding="utf-8")
+        try:
+            zi.identify = lambda _p: (sidecar, "", f"sidecar {real.stem}.json")
+            plan_s, why_s = zi.plan_one(zdir, real, "", "", {}, True)
+            check(plan_s.get("create_doc") == sidecar,
+                  f"a sidecar with no DOI CREATES the record ({plan_s})")
+            check("sidecar" in why_s and "NEW record" in why_s,
+                  f"and says the sidecar is where it came from ({why_s})")
+
+            # The whole sidecar goes into the approval, not a flag saying one
+            # was used. An approval is for what the person READ, and with a
+            # sidecar the hand-written metadata IS what they read -- so an
+            # edit to it between the dry run and --yes has to read as a
+            # changed plan even though the PDF's bytes are untouched.
+            rec = zi.plan_record(real, plan_s)
+            moved = dict(sidecar, title="Something else entirely")
+            check(zi.plan_departure(real, {"create_doc": moved},
+                                    {real.name: rec}) != "",
+                  "editing the sidecar after the dry run is a departure")
+            check(zi.plan_departure(real, {"create_doc": json.loads(
+                      json.dumps(sidecar))}, {real.name: rec}) == "",
+                  "and the unedited one survives the JSON round trip")
+
+            # --no-create still refuses it, and in its OWN words: the old
+            # "cannot be created without a DOI" would be the wrong reason.
+            plan_sn, why_sn = zi.plan_one(zdir, real, "", "", {}, False)
+            check(plan_sn == {} and "--no-create" in why_sn
+                  and "without a DOI" not in why_sn,
+                  f"--no-create refuses a sidecar for the right reason ({why_sn})")
+        finally:
+            side_f.unlink()
+
+        # The case the gate was built for is UNCHANGED: no sidecar, no DOI,
+        # a title match only. And the refusal now reports its provenance --
+        # it used to assert "by title alone" over hand-written metadata that
+        # had been read correctly and rejected downstream, which is the
+        # stronger warrant described as the weaker one.
+        zi.identify = lambda _p: (msg_, "", "crossref title match")
+        plan_t2, why_t2 = zi.plan_one(zdir, real, "", "", {}, True)
+        check(plan_t2 == {} and "crossref title match" in why_t2,
+              f"a title-only match still creates nothing, and says how it was "
+              f"identified ({why_t2})")
+        check("by title alone" not in why_t2,
+              "the refusal does not assert a provenance it did not check")
+
+        # A sidecar that is not valid JSON refuses ONE file by name. Uncaught,
+        # the RuntimeError took the whole sweep down -- under --yes, mid-loop,
+        # after earlier files had already been uploaded.
+        bad_f = real.with_suffix(".json")
+        bad_f.write_text("{not json", encoding="utf-8")
+        try:
+            zi.identify = _real_identify
+            plan_bad, why_bad = zi.plan_one(zdir, real, "", "", {}, True)
+            check(plan_bad == {} and "not valid JSON" in why_bad,
+                  f"a malformed sidecar refuses its own file, not the run "
+                  f"({why_bad})")
+        finally:
+            bad_f.unlink()
+
+        # The sidecar's fields reach Zotero through the SAME builder a
+        # looked-up record uses, so the dry run prints it the same way and
+        # the field-drop report is the same report. `item_template` is the
+        # one network call in that path and is stubbed; nothing else is.
+        _real_tmpl = zi.item_template
+        try:
+            zi.item_template = lambda t: {"itemType": t, "title": "",
+                                          "date": "", "publisher": "",
+                                          "creators": []}
+            item_s, dropped_s = zi.record_from_doc(sidecar)
+            check(item_s.get("itemType") == "thesis"
+                  and item_s.get("title") == sidecar["title"]
+                  and item_s.get("date") == "2009"
+                  and item_s["creators"][0]["lastName"] == "Lio",
+                  f"the sidecar's own fields become the record ({item_s})")
+            check(any("MS thesis" in d for d in dropped_s),
+                  f"and a field the type cannot hold is REPORTED, the way "
+                  f"Zotero would discard it silently ({dropped_s})")
+        finally:
+            zi.item_template = _real_tmpl
     finally:
         zi.identify, zi.existing_document = _real_identify, _real_existing
+
+    # ---- a sidecar is not a candidate for filing -----------------------
+    # The inbox glob is `glob("*")`, so until 0.73.0 every sidecar was planned,
+    # refused as "not a PDF by its bytes", and counted in `skipped` -- the
+    # documented procedure required putting a file in the inbox that the inbox
+    # then complained about, on every run, forever.
+    with tempfile.TemporaryDirectory() as td:
+        sdir = Path(td) / "inbox"
+        sdir.mkdir()
+        for n in ("Thesis.pdf", "Thesis.json", "Stray.json", "Report.pdf"):
+            (sdir / n).write_text("x", encoding="utf-8")
+        here = sorted(sdir.glob("*"))
+        paired = zi.paired_sidecars(here)
+        check(paired == {"Thesis.json"},
+              f"a .json beside its PDF is that PDF's sidecar ({paired})")
+        check("Stray.json" not in paired,
+              "a .json with no PDF beside it is NOT paired -- nobody has "
+              "accounted for it, so it still needs a person")
+        # Paired by NAME, never by content: whether the JSON parses is the
+        # PDF's problem and is reported against the PDF. A pairing that
+        # depended on parsing would make a BROKEN sidecar vanish from the
+        # listing instead of being reported.
+        (sdir / "Thesis.json").write_text("{not json", encoding="utf-8")
+        check(zi.paired_sidecars(sorted(sdir.glob("*"))) == {"Thesis.json"},
+              "a sidecar that does not parse is still its PDF's sidecar")
+        left = zi.still_needing_a_person(sdir.parent, {"Thesis.pdf"})
+        check("Thesis.json" not in left and "Stray.json" in left
+              and "Report.pdf" in left,
+              f"a filed PDF's sidecar is not reported as unhandled, and a "
+              f"stray one is ({left})")
 
     # ---- --yes files what the dry run listed, and nothing else ----------
     # 2026-10-14: a non-paper PDF landed in <out>/inbox/ between library's dry
@@ -6067,6 +6195,25 @@ def main():
               == b"%PDF-1.4 a different paper",
               "and a name collision is suffixed, never overwritten -- the "
               "second file is not evidence about the first")
+
+        # THE SIDECAR'S WORK IS DONE WHEN THE PDF'S IS. Left behind, it is an
+        # orphan in the Syncthing tree that `still_needing_a_person` reports
+        # on every subsequent run -- this same midden, rebuilt one file at a
+        # time by the procedure that is supposed to use it.
+        src.write_bytes(b"%PDF-1.4 a thesis")
+        side = ibx / "inbox" / "paper.json"
+        side.write_text('{"title": "A thesis"}', encoding="utf-8")
+        check(zi.retire_filed(src, keep=True) == "" and side.exists(),
+              "--keep-inbox keeps the sidecar too -- it is one unit")
+        check(zi.retire_filed(src, keep=False) == "" and not side.exists()
+              and (ibx / "cache-filed" / "paper-3.json").exists(),
+              "otherwise the sidecar leaves with its PDF, and follows the "
+              "PDF's collision suffix so the pair keeps one stem")
+        # And the PDF filing alone is still a complete success: a PDF with no
+        # sidecar must not acquire a complaint about one.
+        src.write_bytes(b"%PDF-1.4 no sidecar here")
+        check(zi.retire_filed(src, keep=False) == "",
+              "a PDF with no sidecar retires silently, as it always did")
     finally:
         zi.filed_dir = _real_filed_dir
 
