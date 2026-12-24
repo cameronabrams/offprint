@@ -135,16 +135,39 @@ prints the candidates.
 
 ```
 --key CITEKEY          citation key of a record to delete (repeatable)
+--attachment KEY       Zotero key of ONE attachment, bytes and all (repeatable)
 --stubs                find attachments whose file endpoint 404s and remove them
 --yes                  actually delete; without it this is a dry run
 --allow-last-copy      permit deleting a record with no surviving sibling
+--prune-derived        also remove the text/, citations/ and pdf/ files the
+                       deleted attachments produced (opt-in, never default)
 ```
 
 **The one operation here Zotero cannot reverse.** A dry run names what
 *survives* as well as what goes, because the dangerous deletion is the sibling
 you did not list. It backs up every item and its children to
-`.mirror/deleted-<timestamp>.json` before sending anything, and it touches
-neither `citekeys.json` nor `pdf/` nor `text/`.
+`.mirror/deleted-<timestamp>.json` before sending anything, and it never
+touches `citekeys.json`.
+
+**It also names every derived file the deletion orphans**, which it did not
+until 0.76.0: `text/<stem>.md`, `citations/<stem>.md` and the archived copy in
+`pdf/`, found through the stem recorded in `state.json` rather than guessed
+from the citation key. Deleting an attachment does **not** delete its extract
+unless you pass `--prune-derived`, and until you do, `index.md` goes on
+reporting `yes` in its text column — that column is simply whether
+`text/<key>.md` exists. The usual reason to delete an attachment is that it
+was the wrong PDF, which is exactly when the extract left behind describes a
+different paper from the record it sits under.
+
+With `--prune-derived`, every file is copied into
+`.mirror/deleted-<timestamp>-derived/` with a manifest before anything is
+unlinked. `findings/` is named but never removed: those records are
+hand-written and their quotes verify against the extract, so removing the
+extract is what stops `finding.py --replay` checking them.
+
+The `state.json` entry is named too, with the command that clears just it —
+`zotero_source.py --refresh --prune-state-only <id>`. Deleting does not write
+`state.json`; the refresh owns that file.
 
 **What that backup is, and what it is not.** It holds the record's metadata and
 its children's, so a deleted record can be re-created by hand. It does not hold
@@ -155,8 +178,9 @@ a cache, deleting the record is the last copy going.
 append-only and nothing removes an entry, so the key can never be given to a
 different paper. That is not the same as the key still working. `library.bib` is
 rebuilt from the live library, so the entry disappears on the next refresh and
-any `\cite{}` of it stops resolving there. The extract in `text/` stays, since a
-refresh deletes nothing. So: reserved forever, citable no longer, still readable.
+any `\cite{}` of it stops resolving there. The extract in `text/` stays unless
+`--prune-derived` removed it, since a refresh deletes nothing. So: reserved
+forever, citable no longer, and still readable unless you asked otherwise.
 
 A byte-less attachment is found by asking the **file endpoint**, never by
 `md5: None` — that field says the item records no file, which is a different

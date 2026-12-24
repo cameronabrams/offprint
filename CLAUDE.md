@@ -3432,6 +3432,115 @@ both -- the same one-directional round trip as `institution`, not closed
 here because nothing has asked for it; they are now named rather than
 silent when they appear in a sidecar.
 
+## A true sentence that tells the reader to stop reading
+
+`zotero_delete.py` closed every live run with *"Nothing in pdf/, text/ or
+citekeys.json was touched."* Every word of it was true. `library` filed the
+consequence on 2026-12-23: they deleted a misfiled attachment -- Barre-Sinoussi
+1983 sitting under a record that is really Hartmann 1991 -- and after a full
+refresh the mirror held `text/Hartmann2014American.md` carrying 27 KB of the
+wrong paper, `citations/Hartmann2014American.md` carrying that paper's resolved
+reference list, and an `index.md` row reporting **`yes`** in its text column,
+because that column is `(out/"text"/f"{key}.md").exists()` (`mirror.py:662`).
+
+**The asymmetry is what makes it sharp, and it is `library`'s sentence: the
+single most likely reason to delete an attachment is that it was the WRONG
+PDF.** That is precisely the case where the extract left behind is mismatched
+to its record by construction. A reader grepping `text/` for Hartmann 1991
+would quote Barre-Sinoussi, with the index vouching for it -- the
+`stale-record-classes` shape, a faithful index over a stale file.
+
+So this is not the standing-sentence family, where a sentence was true when
+written and a new kind of file made it false. The sentence is *still* true. It
+is a **true statement that answers a question the reader did not ask** and
+reads as an answer to the one they did: *is there anything left to do?* And
+`citations/` was not even in it, so an operator who acted on the sentence
+missed one of the three files even after deciding not to trust it.
+
+### Named either way, and the naming is the fix
+
+`library`'s own framing -- *naming them is most of the fix* -- is right, and
+the flag is the smaller half. So the derived files are reported in the dry run
+under each `DELETE` line and again after a live deletion, whether or not
+anything will be removed. `--prune-derived` is opt-in and never default,
+because the extract of a deleted attachment is sometimes the only surviving
+copy of that text, which is the same reason `--prune-state` is documented as
+not routine.
+
+**Nothing infers a filename.** The files are found through the **stem recorded
+in `state.json`**, which is the only authority on which attachment
+`text/<stem>.md` is the extract OF -- the same rule as `order_by_recorded_stems`
+and as `get_pdf.py` reading `attachment:` out of the extract. An attachment
+with no state entry is reported as having none. Guessing `<citekey>.md` is
+right for a record's first attachment and wrong for every other, which is
+0.71.1's unit error arriving from the other side: there, a list of extract
+filenames was handed to a flag that takes records.
+
+`citations/` is citation-key-keyed while `text/` is stem-keyed, and the two
+coincide only on a first attachment. **Nothing in the code encodes that** --
+the file is listed if it is on disk. A suffixed stem finds no citations file
+rather than being reasoned about, and a rule that reasoned about it would be a
+second place for the relationship to drift.
+
+The archive goes through `find_archived`, which knows this library holds
+`.cif`, `.pdb`, `.png` and one `.-_charmm_g` beside 2,739 `.pdf`. A
+`.pdf`-only lookup would under-report, and under-reporting is the defect being
+repaired. The attachment's own `filename` is what supplies the extension, so
+the lookup has to be given it; a test asserts the three-file answer against the
+two-file one you get without it.
+
+**`findings/` is named and is never a target.** Those records are hand-written
+and append-only, and their quotes verify against the extract -- so removing the
+extract is what stops `finding.py --replay` being able to check them. A person
+has to know that before choosing, which makes it a warning rather than
+something to sweep.
+
+### Copy everything, then the manifest, then unlink
+
+Not interleaved. A run that dies during the copies has destroyed nothing, and
+one that dies during the unlinks has a complete manifest and a complete set of
+copies beside it. **The record of a destructive act has to be durable before
+the act** -- 0.70.1 shipped the other order and would have rewritten 46
+extracts before the manifest existed. A test patches `Path.unlink` to raise and
+asserts the manifest and the copies are both already on disk.
+
+Only attachments whose Zotero delete actually returned success are swept. A 412
+left its item alone, so its derived files describe something still live.
+
+### `state.json` is the refresh's to write, and that is why ask 3 landed there
+
+`library`'s third ask was to scope `--prune-state`, since clearing one entry
+meant pruning 85. The tempting place to put it is `zotero_delete.py`, which
+knows exactly which attachments it deleted -- strictly better evidence than a
+listing. **It is still the wrong process.** The refresh is the only thing that
+writes `state.json`, and a read-modify-write from a second process racing a
+refresh could drop a whole run of extraction records. The cost of being wrong
+is re-extracting the library; the cost of not doing it is naming the key and
+printing the command.
+
+So `zotero_source.py --prune-state-only <id>` narrows the existing flag.
+**It is a filter over the stale set, never a second door into the file.**
+`stale_state_entries` still decides what is dead, computed from this run's
+whole-library listing with the empty-listing guard in front of it; an id this
+run still lists is simply not in that set and is **refused by name** rather
+than removed. The useful-looking alternative -- let the operator name any key
+-- is a flag that deletes a live attachment's extraction record on request.
+
+The narrowing is applied *before* the empty-listing guard rather than instead
+of it: naming one id does not make a broken listing safe to prune against,
+because the evidence that the id is dead is still that this run did not list
+it. `--only` refuses it for the same reason it refuses `--prune-state` -- the
+flag narrows which stale entries go, not the listing they were judged against.
+
+### What was NOT changed
+
+`index.md`'s text column still means "an extract file exists", which is what it
+has always meant and what it should mean. Making it ask whether the extract's
+attachment is still listed would put a claim about Zotero into a column about
+the mirror, and the honest repair is that the delete stops leaving the file
+there unnoticed. `annotations/<citekey>.md` is regenerated from live
+annotations every refresh, so it is not an orphan and is not named.
+
 ## An approval is for a list, never for a directory
 
 `--yes` has always meant "do the run I just read". Over `<out>/inbox/` that

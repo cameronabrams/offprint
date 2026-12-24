@@ -3821,6 +3821,148 @@ def main():
     check(any("/file" in u for u in zf.session.asked),
           f"the FILE endpoint is what gets asked ({zf.session.asked[:1]})")
 
+    import io, contextlib
+
+    # --- 0.76.0: a delete that leaves derived files behind, unnamed.
+    # `library`, 2026-12-23: deleting a misfiled attachment left
+    # text/Hartmann2014American.md holding 27 KB of a different paper, and
+    # index.md went on reporting `yes` because that column is file existence.
+    # The closing line said "Nothing in pdf/, text/ or citekeys.json was
+    # touched", which was true and was the defect.
+    with tempfile.TemporaryDirectory() as td:
+        dout = Path(td)
+        for sub in ("text", "citations", "pdf", "findings"):
+            (dout / sub).mkdir()
+        (dout / "text" / "Hartmann2014American.md").write_text("body", encoding="utf-8")
+        (dout / "citations" / "Hartmann2014American.md").write_text("refs", encoding="utf-8")
+        (dout / "text" / "Hartmann2014American-2.md").write_text("si", encoding="utf-8")
+        (dout / "findings" / "Hartmann2014American.md").write_text("q", encoding="utf-8")
+        dstate = {"files": {
+            "zotero:VHNE24MZ": {"stem": "Hartmann2014American", "status": "ok"},
+            "zotero:SECOND77": {"stem": "Hartmann2014American-2", "status": "ok"},
+            "zotero:NOSTEM00": {"status": "failed"},
+        }}
+
+        got = zd.derived_from(dout, dstate, "VHNE24MZ")
+        names = sorted(f"{q.parent.name}/{q.name}" for q in got["paths"])
+        check(names == ["citations/Hartmann2014American.md",
+                        "text/Hartmann2014American.md"],
+              f"the extract AND the citations file derived from it are named ({names})")
+        check(got["state_key"] == "zotero:VHNE24MZ",
+              "and the state.json key, which is the only record of provenance")
+        check(got["finding"] is not None,
+              "a findings/ file over that extract is surfaced")
+        check(got["finding"] not in got["paths"],
+              "but it is NEVER a removal target -- hand-written and append-only")
+
+        # The unit error 0.71.1 was about, in the other direction: a suffixed
+        # stem is a different file from the record's first attachment, and
+        # citations/ is citation-key-keyed so there is none for it.
+        si = zd.derived_from(dout, dstate, "SECOND77")
+        sinames = [f"{q.parent.name}/{q.name}" for q in si["paths"]]
+        check(sinames == ["text/Hartmann2014American-2.md"],
+              f"a suffixed stem finds its own extract and no other ({sinames})")
+        check(si["finding"] is None,
+              "and no findings file, rather than the first attachment's")
+
+        # No stem recorded: say so. Guessing <citekey>.md is right for a
+        # record's first attachment and wrong for every other one.
+        bare = zd.derived_from(dout, dstate, "NOSTEM00")
+        check(bare["stem"] == "" and bare["paths"] == [],
+              "an entry with no recorded stem names no file rather than guessing")
+        check(bare["state_key"] == "zotero:NOSTEM00",
+              "though its state key is still named")
+        unknown = zd.derived_from(dout, dstate, "NEVERSEEN")
+        check(unknown["state_key"] == "" and unknown["paths"] == [],
+              "and an attachment the mirror never recorded yields nothing at all")
+
+        # The archive is found under whatever extension it was written with.
+        (dout / "pdf" / "Hartmann2014American.cif").write_text("x", encoding="utf-8")
+        cif = zd.derived_from(dout, dstate, "VHNE24MZ", "orig.cif")
+        check(any(q.name == "Hartmann2014American.cif" for q in cif["paths"]),
+              "a non-PDF archive is named too -- a .pdf-only lookup under-reports")
+
+        # Naming is NOT conditional on the flag: that is the whole repair.
+        buf = io.StringIO()
+        # WITH the filename, the way main() builds it: the attachment's own
+        # `filename` is what tells find_archived which extension to try, and
+        # leaving it out quietly drops the .cif from the list.
+        orphans = [("VHNE24MZ",
+                    zd.derived_from(dout, dstate, "VHNE24MZ", "orig.cif"))]
+        check(len(orphans[0][1]["paths"]) == 3,
+              "the extract, its citations file and the archive, all three")
+        with contextlib.redirect_stdout(buf):
+            n = zd.prune_derived(dout, dout / ".mirror" / "deleted-X.json",
+                                 orphans, False)
+        said = buf.getvalue()
+        check(n == 0 and (dout / "text" / "Hartmann2014American.md").exists(),
+              "without --prune-derived nothing is removed")
+        check("text/Hartmann2014American.md" in said,
+              "but the file is NAMED anyway -- the defect was the silence")
+        check("--prune-state-only" in said,
+              "and the state key comes with the command that clears just it")
+
+        # The order is copy ALL, manifest, THEN unlink. 0.70.1 shipped the
+        # other one: extracts rewritten before the manifest existed.
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            n = zd.prune_derived(dout, dout / ".mirror" / "deleted-X.json",
+                                 orphans, True)
+        bdir = dout / ".mirror" / "deleted-X-derived"
+        check(n == 3, f"all three derived files are removed ({n})")
+        check(not (dout / "text" / "Hartmann2014American.md").exists(),
+              "the extract is gone")
+        check((bdir / "text" / "Hartmann2014American.md").read_text() == "body",
+              "and its bytes are in the backup, which is why removing it is safe")
+        check((bdir / "manifest.tsv").exists(),
+              "the manifest is durable before the act, not written after it")
+        check((dout / "findings" / "Hartmann2014American.md").exists(),
+              "findings/ survives a --prune-derived -- it is never a target")
+        check((dout / "text" / "Hartmann2014American-2.md").exists(),
+              "and so does the sibling attachment's extract, which is live")
+
+    # A manifest that must exist even when an unlink dies, the 0.70.1 shape.
+    with tempfile.TemporaryDirectory() as td:
+        dout = Path(td)
+        (dout / "text").mkdir()
+        (dout / "text" / "A.md").write_text("a", encoding="utf-8")
+        dstate = {"files": {"zotero:K1": {"stem": "A"}}}
+        orphans = [("K1", zd.derived_from(dout, dstate, "K1"))]
+        real_unlink = Path.unlink
+        def boom(self, *a, **k):
+            raise OSError("disk went away")
+        Path.unlink = boom
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                zd.prune_derived(dout, dout / ".mirror" / "deleted-Y.json",
+                                 orphans, True)
+            check(False, "an unlink failure propagates")
+        except OSError:
+            check(True, "an unlink failure propagates")
+        finally:
+            Path.unlink = real_unlink
+        bdir = dout / ".mirror" / "deleted-Y-derived"
+        check((bdir / "manifest.tsv").exists(),
+              "and the manifest is already on disk when it does")
+        check((bdir / "text" / "A.md").read_text() == "a",
+              "with the copy beside it -- nothing is unlinked before both exist")
+
+    # --- 0.76.0: --prune-state-only narrows the stale set, never widens it.
+    import zotero_source as _zsn
+    _stale = ["zotero:AAA", "zotero:BBB", "zotero:CCC"]
+    hit, miss = _zsn.narrow_stale(_stale, ["BBB"], "zotero")
+    check(hit == ["zotero:BBB"] and miss == [],
+          f"a named id prunes only itself ({hit})")
+    hit, miss = _zsn.narrow_stale(_stale, ["zotero:CCC"], "zotero")
+    check(hit == ["zotero:CCC"],
+          "the namespaced spelling is accepted too, not treated as a typo")
+    hit, miss = _zsn.narrow_stale(_stale, ["LIVE1"], "zotero")
+    check(hit == [] and miss == ["LIVE1"],
+          "an id this run still LISTS is not in the stale set, so it is refused")
+    check(all(k in _stale for k in
+              _zsn.narrow_stale(_stale, ["AAA", "LIVE1"], "zotero")[0]),
+          "the flag can only ever subset what stale_state_entries judged dead")
+
     print("\nfinding.py: the bib vetoes a derivation, it never makes one")
     import finding as _fd
 

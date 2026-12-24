@@ -1002,6 +1002,29 @@ def stale_state_entries(files_by_doc: dict, state: dict, backend: str,
     return stale
 
 
+def narrow_stale(stale: list, wanted: list, backend: str) -> tuple:
+    """The stale entries an operator named, and the names that matched nothing.
+
+    **A filter over the stale set, never a second way into `state.json`.**
+    `stale_state_entries` is still the only thing that decides an entry is
+    dead, computed from THIS run's whole-library listing with the
+    empty-listing guard in front of it; this can only ever remove entries from
+    that set. An id this run still lists is therefore not in `stale` at all,
+    so it comes back in the second list and is refused by name -- which is the
+    behavior to keep, because the useful-looking alternative is a flag that
+    deletes a live attachment's extraction record on the operator's say-so.
+
+    `library` asked for it on 2026-12-23 after deleting one attachment and
+    finding that clearing its entry meant pruning 85. Bare keys are what the
+    stale block prints, so bare keys are what this accepts; the namespaced
+    form is accepted too rather than being a typo the operator has to debug.
+    """
+    want = {w.split(":", 1)[1] if ":" in w else w for w in wanted if w}
+    hit = [k for k in stale if (local_id(k, backend) or k) in want]
+    got = {(local_id(k, backend) or k) for k in hit}
+    return hit, sorted(want - got)
+
+
 def unjudged_store_entries(state: dict, backend: str) -> list:
     """`store-` entries this run deliberately said nothing about.
 
@@ -1255,7 +1278,7 @@ def resolve_only(names: list, keymap: dict, docs_by_id: dict,
 
 def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
             reassess: bool = False, only: list | None = None,
-            prune_state: bool = False) -> int:
+            prune_state: bool = False, prune_only: list | None = None) -> int:
     """Rebuild the mirror from Zotero.
 
     The generators are `mirror`'s and are untouched; what changed is
@@ -1504,6 +1527,17 @@ def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
                   "nothing -- so pruning these discards the only record of "
                   "where those extracts came from. Check them before "
                   "--prune-state; get_pdf.py --attachments finds orphans.")
+        # The narrowing is applied BEFORE the empty-listing guard rather than
+        # instead of it: naming one id does not make a broken listing safe to
+        # prune against, because the evidence that the id is dead is still
+        # that this run did not list it.
+        doomed, unmatched = (narrow_stale(stale, prune_only, BACKEND)
+                             if prune_only else (stale, []))
+        for name in unmatched:
+            print(f"    ! --prune-state-only {name}: not in the stale set. "
+                  "This run either lists that attachment -- in which case it "
+                  "is live and its entry is correct -- or state.json has no "
+                  "such key. Nothing was removed for it.")
         if prune_state and not only_ids:
             # Guarded, because the coupling is dangerous: this prunes against
             # THIS RUN's attachment listing, and a listing that came back empty
@@ -1516,20 +1550,30 @@ def refresh(out: Path, ocr: bool = False, dry_run: bool = False,
                 print("    ! NOT pruning: this run listed no attachments at "
                       "all, which is a broken listing rather than an empty "
                       "library.")
+            elif not doomed:
+                print("    nothing to prune: every id named matched no stale "
+                      "entry.")
             else:
-                for k in stale:
+                for k in doomed:
                     del state["files"][k]
                 save_json(mirror / "state.json", state)
-                print(f"    pruned {len(stale)} stale entr(ies) from "
+                scope = (f" named by --prune-state-only, of {len(stale)} stale"
+                         if prune_only else "")
+                print(f"    pruned {len(doomed)} stale entr(ies){scope} from "
                       "state.json. No file in text/ or pdf/ was touched: "
                       "sweeping an orphaned extract is a different decision "
                       "about different evidence, and this refresh deletes "
-                      "nothing.")
+                      "nothing. zotero_delete.py --prune-derived is the one "
+                      "that removes a deleted attachment's derived files.")
         elif prune_state and only_ids:
             print("    ! NOT pruning: --only does not speak for the mirror, "
-                  "and pruning is a whole-library claim.")
+                  "and pruning is a whole-library claim. That is true of "
+                  "--prune-state-only too: it narrows which stale entries go, "
+                  "it does not narrow the listing the stale set is judged "
+                  "against.")
         elif not prune_state:
-            print("    Pass --prune-state to remove them.")
+            print("    Pass --prune-state to remove them, or "
+                  "--prune-state-only <id> for named ones.")
 
     ann_by_doc = src.annotations_by_doc(files)
     phases.mark("fetch annotations")
@@ -1678,6 +1722,12 @@ def main() -> int:
                          "unchanged attachment already costs nothing. Use it to "
                          "bound an EXPENSIVE re-read: --ocr or --reassess over "
                          "named records instead of 2,780")
+    ap.add_argument("--prune-state-only", action="append", default=[],
+                    metavar="ID",
+                    help="prune only these attachment ids, if this run finds "
+                         "them stale (repeatable). Implies --prune-state and "
+                         "narrows it; an id this run still lists is refused "
+                         "by name rather than removed.")
     ap.add_argument("--prune-state", action="store_true",
                     help="with --refresh: drop state.json entries for "
                          "attachments Zotero no longer lists. Without it they "
@@ -1702,7 +1752,8 @@ def main() -> int:
     if args.refresh:
         return refresh(args.out, ocr=args.ocr, dry_run=args.dry_run,
                        reassess=args.reassess, only=args.only,
-                       prune_state=args.prune_state)
+                       prune_state=args.prune_state or bool(args.prune_state_only),
+                       prune_only=args.prune_state_only)
     if args.rescue_identifiers:
         return rescue_identifiers(args.out)
     if args.entities:
